@@ -40,6 +40,7 @@ interface StoreContextType {
   wishlistIds: string[];
   isLoadingStorefront: boolean;
   isAdminAuthenticated: boolean;
+  isPasswordRecovery: boolean;
   adminUser: AdminUser | null;
   adminToken: string | null;
   activeView: string;
@@ -92,6 +93,14 @@ interface StoreContextType {
   // Admin Actions
   loginAdmin: (email: string, password: string) => Promise<{ success: boolean; error?: string }>;
   logoutAdmin: () => Promise<void>;
+  requestAdminPasswordReset: (
+    email: string
+  ) => Promise<{ success: boolean; error?: string; message?: string }>;
+  completePasswordRecovery: (
+    newPassword: string,
+    confirmNewPassword: string
+  ) => Promise<{ success: boolean; error?: string }>;
+  cancelPasswordRecovery: () => Promise<void>;
   changeAdminPassword: (
     currentPassword: string,
     newPassword: string,
@@ -462,6 +471,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const [adminUser, setAdminUser] = useState<AdminUser | null>(null);
   const [isAdminAuthenticated, setIsAdminAuthenticated] = useState<boolean>(false);
+  const [isPasswordRecovery, setIsPasswordRecovery] = useState<boolean>(false);
 
   const [activeView, setActiveView] = useState<string>('home');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
@@ -674,10 +684,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
       const {
         data: { subscription },
-      } = supabase.auth.onAuthStateChange((_event, session) => {
+      } = supabase.auth.onAuthStateChange((event, session) => {
+        if (event === 'PASSWORD_RECOVERY') {
+          setIsPasswordRecovery(true);
+          return;
+        }
         if (session?.user) {
           checkAdminMembership(session.user.id, session.user.email, session.access_token);
         } else {
+          setIsPasswordRecovery(false);
           setIsAdminAuthenticated(false);
           setAdminToken(null);
           setAdminUser(null);
@@ -952,8 +967,127 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setAdminToken(null);
     setAdminUser(null);
     setIsAdminAuthenticated(false);
+    setIsPasswordRecovery(false);
     setActiveView('home');
     showNotification('Logged out from Admin Portal', 'info');
+  };
+
+  const requestAdminPasswordReset = async (
+    email: string
+  ): Promise<{ success: boolean; error?: string; message?: string }> => {
+    const cleanEmail = email.trim();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return { success: false, error: 'Please enter a valid admin email address.' };
+    }
+
+    if (isSupabaseConfigured && supabase) {
+      try {
+        const redirectTo = `${window.location.origin}${window.location.pathname}`;
+        const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+          redirectTo,
+        });
+
+        if (error) {
+          const msg = error.message || 'Unable to send password reset email right now.';
+          showNotification(msg, 'error');
+          return { success: false, error: msg };
+        }
+
+        const msg =
+          'If this email is registered, a password reset link has been sent. Open it to set a new password without your old password.';
+        showNotification('Password reset instructions sent.', 'success');
+        return { success: true, message: msg };
+      } catch (err: any) {
+        const msg = err?.message || 'Unable to request password reset.';
+        showNotification(msg, 'error');
+        return { success: false, error: msg };
+      }
+    }
+
+    return {
+      success: false,
+      error:
+        'Email password reset is unavailable in local mode. Set the ADMIN_INITIAL_PASSWORD environment variable on the server and restart it to reset the admin password.',
+    };
+  };
+
+  const completePasswordRecovery = async (
+    newPassword: string,
+    confirmNewPassword: string
+  ): Promise<{ success: boolean; error?: string }> => {
+    if (newPassword.length < 8) {
+      return { success: false, error: 'New password must be at least 8 characters long.' };
+    }
+    if (newPassword !== confirmNewPassword) {
+      return { success: false, error: 'New passwords do not match.' };
+    }
+    if (!isSupabaseConfigured || !supabase) {
+      return { success: false, error: 'Password recovery link is only supported with Supabase Auth.' };
+    }
+
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      if (!sessionData?.session?.user) {
+        return {
+          success: false,
+          error: 'Recovery session expired. Please request a new password reset link.',
+        };
+      }
+
+      const { data: updated, error: updateErr } = await supabase.auth.updateUser({
+        password: newPassword,
+      });
+
+      if (updateErr) {
+        const msg = updateErr.message || 'Failed to update password.';
+        showNotification(msg, 'error');
+        return { success: false, error: msg };
+      }
+
+      setIsPasswordRecovery(false);
+
+      // Clean recovery tokens from the URL bar without full reload
+      try {
+        if (window.location.hash.includes('access_token=') || window.location.hash.includes('type=recovery')) {
+          window.history.replaceState(null, '', window.location.pathname + window.location.search);
+        }
+      } catch {}
+
+      const user = updated?.user || sessionData.session.user;
+      const membership = await checkAdminMembership(
+        user.id,
+        user.email,
+        sessionData.session.access_token
+      );
+
+      if (!membership.isAdmin) {
+        await supabase.auth.signOut();
+        const msg =
+          membership.error ||
+          'Password updated, but this account does not have Admin permissions yet.';
+        showNotification(msg, 'error');
+        return { success: false, error: msg };
+      }
+
+      showNotification('Admin password reset successfully!', 'success');
+      return { success: true };
+    } catch (err: any) {
+      const msg = err?.message || 'Failed to complete password reset.';
+      showNotification(msg, 'error');
+      return { success: false, error: msg };
+    }
+  };
+
+  const cancelPasswordRecovery = async () => {
+    setIsPasswordRecovery(false);
+    try {
+      if (window.location.hash.includes('access_token=') || window.location.hash.includes('type=recovery')) {
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      }
+    } catch {}
+    if (isSupabaseConfigured && supabase) {
+      await supabase.auth.signOut().catch(() => {});
+    }
   };
 
   const changeAdminPassword = async (
@@ -2144,6 +2278,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         wishlistIds,
         isLoadingStorefront,
         isAdminAuthenticated,
+        isPasswordRecovery,
         adminUser,
         adminToken,
         activeView,
@@ -2174,6 +2309,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         trackOrderByQuery,
         loginAdmin,
         logoutAdmin,
+        requestAdminPasswordReset,
+        completePasswordRecovery,
+        cancelPasswordRecovery,
         changeAdminPassword,
         uploadProductImage,
         uploadCategoryImage,

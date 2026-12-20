@@ -48,8 +48,10 @@ function verifyPassword(password: string, salt: string, storedHash: string): boo
   }
 }
 
-// Initialize Auth Data from environment variable or random cryptographic secret (never hardcoded)
+// Initialize Auth Data from disk or generate a random cryptographic secret (never hardcoded)
 function getAuthData() {
+  const defaultAdminEmails = ['admin@dxsecurity.com', 'admin@dxstore.com', 'steeptoo@gmail.com'];
+
   try {
     if (fs.existsSync(AUTH_FILE)) {
       const raw = fs.readFileSync(AUTH_FILE, 'utf-8');
@@ -59,22 +61,23 @@ function getAuthData() {
     console.error('Error reading auth.json, initializing new auth config:', err);
   }
 
-  const initialPassword =
-    (process.env.ADMIN_INITIAL_PASSWORD || '').trim() ||
-    crypto.randomBytes(18).toString('base64url');
+  const envPassword = (process.env.ADMIN_INITIAL_PASSWORD || '').trim();
+  const initialPassword = envPassword || crypto.randomBytes(18).toString('base64url');
   const salt = crypto.randomBytes(16).toString('hex');
   const passwordHash = hashPassword(initialPassword, salt);
 
-  if (!process.env.ADMIN_INITIAL_PASSWORD) {
-    console.warn('ADMIN_INITIAL_PASSWORD is not set; initialized local auth.json with a random secret. Set ADMIN_INITIAL_PASSWORD to bootstrap a known local password.');
+  if (!envPassword) {
+    console.warn(
+      'ADMIN_INITIAL_PASSWORD is not set; initialized local auth.json with a random secret. Set ADMIN_INITIAL_PASSWORD to bootstrap a known local password.'
+    );
   }
 
   const initialAuth = {
-    adminEmails: ['admin@dxsecurity.com', 'admin@dxstore.com', 'steeptoo@gmail.com'],
+    adminEmails: defaultAdminEmails,
     salt,
     passwordHash,
     createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString()
+    updatedAt: new Date().toISOString(),
   };
 
   try {
@@ -84,6 +87,29 @@ function getAuthData() {
   }
 
   return initialAuth;
+}
+
+// On startup, allow ADMIN_INITIAL_PASSWORD to initialize or reset local fallback credentials without knowing the old password
+function syncAuthFromEnv() {
+  const authData = getAuthData();
+  const envPassword = (process.env.ADMIN_INITIAL_PASSWORD || '').trim();
+  if (!envPassword) return authData;
+
+  if (
+    authData.salt &&
+    authData.passwordHash &&
+    verifyPassword(envPassword, authData.salt, authData.passwordHash)
+  ) {
+    return authData;
+  }
+
+  const salt = crypto.randomBytes(16).toString('hex');
+  const passwordHash = hashPassword(envPassword, salt);
+  authData.salt = salt;
+  authData.passwordHash = passwordHash;
+  authData.updatedAt = new Date().toISOString();
+  saveAuthData(authData);
+  return authData;
 }
 
 function saveAuthData(authData: any) {
@@ -158,8 +184,8 @@ function saveStoreData(data: any) {
 }
 
 async function startServer() {
-  // Initialize Auth
-  getAuthData();
+  // Initialize Auth (and sync ADMIN_INITIAL_PASSWORD override on boot if configured)
+  syncAuthFromEnv();
 
   const app = express();
   app.use(express.json({ limit: '25mb' }));
