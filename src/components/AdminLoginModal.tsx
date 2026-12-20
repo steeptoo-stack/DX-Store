@@ -18,7 +18,7 @@ interface AdminLoginModalProps {
   onSuccess: () => void;
 }
 
-type ModalMode = 'login' | 'forgot' | 'recovery';
+type ModalMode = 'login' | 'forgot';
 
 export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
   isOpen,
@@ -28,41 +28,35 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
   const {
     loginAdmin,
     requestAdminPasswordReset,
-    completePasswordRecovery,
-    cancelPasswordRecovery,
+    openResetPasswordPage,
     isPasswordRecovery,
+    recoveryStatus,
   } = useStore();
 
   const [mode, setMode] = useState<ModalMode>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
 
   useEffect(() => {
-    if (isPasswordRecovery) {
-      setMode('recovery');
-      setErrorMessage(null);
-      setSuccessMessage(null);
-    } else if (isOpen) {
+    if (isOpen && (isPasswordRecovery || recoveryStatus === 'ready' || recoveryStatus === 'verifying')) {
+      onClose();
+      openResetPasswordPage();
+      return;
+    }
+    if (isOpen) {
       setMode('login');
       setErrorMessage(null);
       setSuccessMessage(null);
     }
-  }, [isPasswordRecovery, isOpen]);
+  }, [isOpen, isPasswordRecovery, recoveryStatus, onClose, openResetPasswordPage]);
 
-  if (!isOpen && !isPasswordRecovery) return null;
+  if (!isOpen) return null;
 
-  const handleClose = async () => {
-    if (mode === 'recovery') {
-      await cancelPasswordRecovery();
-    }
+  const handleClose = () => {
     setPassword('');
-    setNewPassword('');
-    setConfirmPassword('');
     setErrorMessage(null);
     setSuccessMessage(null);
     setMode('login');
@@ -106,33 +100,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
     }
   };
 
-  const handleRecoverySubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMessage(null);
-    setSuccessMessage(null);
-
-    if (newPassword.length < 8) {
-      setErrorMessage('New password must be at least 8 characters long.');
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      setErrorMessage('New passwords do not match.');
-      return;
-    }
-
-    setIsLoading(true);
-    const res = await completePasswordRecovery(newPassword, confirmPassword);
-    setIsLoading(false);
-
-    if (res.success) {
-      setNewPassword('');
-      setConfirmPassword('');
-      setMode('login');
-      onSuccess();
-    } else {
-      setErrorMessage(res.error || 'Failed to update password.');
-    }
-  };
+  const isRateLimited = Boolean(errorMessage && /rate limit|too many|wait/i.test(errorMessage));
 
   return (
     <div
@@ -150,17 +118,11 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
             </div>
             <div>
               <h2 className="text-base font-bold text-slate-900">
-                {mode === 'forgot'
-                  ? 'Reset Admin Password'
-                  : mode === 'recovery'
-                  ? 'Set New Admin Password'
-                  : 'DX STORE Admin'}
+                {mode === 'forgot' ? 'Reset Admin Password' : 'DX STORE Admin'}
               </h2>
               <p className="text-xs text-slate-500">
                 {mode === 'forgot'
                   ? 'We will email you a secure reset link'
-                  : mode === 'recovery'
-                  ? 'Choose a new password (min 8 characters)'
                   : 'Authorized Personnel Only'}
               </p>
             </div>
@@ -278,9 +240,17 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
             </div>
 
             {errorMessage && (
-              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{errorMessage}</span>
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 space-y-1.5">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{errorMessage}</span>
+                </div>
+                {isRateLimited && (
+                  <p className="text-[11px] text-red-700/90 pl-6">
+                    You can wait until the hourly limit resets, or update your password directly in
+                    Supabase Dashboard → Authentication → Users.
+                  </p>
+                )}
               </div>
             )}
 
@@ -307,6 +277,17 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
             <button
               type="button"
               onClick={() => {
+                onClose();
+                openResetPasswordPage();
+              }}
+              className="w-full h-10 rounded-xl border border-[#f85606]/30 bg-[#fff2eb] text-xs font-semibold text-[#f85606] hover:bg-[#ffe5d6] cursor-pointer"
+            >
+              Open Full Recovery Page
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
                 setErrorMessage(null);
                 setSuccessMessage(null);
                 setMode('login');
@@ -315,74 +296,6 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>Back to Sign In</span>
-            </button>
-          </form>
-        )}
-
-        {mode === 'recovery' && (
-          <form onSubmit={handleRecoverySubmit} className="space-y-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                New Admin Password
-              </label>
-              <div className="relative">
-                <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
-                <input
-                  type="password"
-                  autoComplete="new-password"
-                  value={newPassword}
-                  onChange={e => {
-                    setNewPassword(e.target.value);
-                    if (errorMessage) setErrorMessage(null);
-                  }}
-                  placeholder="Minimum 8 characters"
-                  className="w-full h-11 pl-10 pr-4 rounded-xl bg-[#f5f5f5] border border-slate-200 text-sm text-slate-900 focus:bg-white focus:outline-none focus:border-[#f85606]"
-                  required
-                  minLength={8}
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Confirm New Password
-              </label>
-              <div className="relative">
-                <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
-                <input
-                  type="password"
-                  autoComplete="new-password"
-                  value={confirmPassword}
-                  onChange={e => {
-                    setConfirmPassword(e.target.value);
-                    if (errorMessage) setErrorMessage(null);
-                  }}
-                  placeholder="Re-enter new password"
-                  className="w-full h-11 pl-10 pr-4 rounded-xl bg-[#f5f5f5] border border-slate-200 text-sm text-slate-900 focus:bg-white focus:outline-none focus:border-[#f85606]"
-                  required
-                  minLength={8}
-                />
-              </div>
-            </div>
-
-            {errorMessage && (
-              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{errorMessage}</span>
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={isLoading}
-              className="w-full h-11 rounded-xl bg-[#f85606] hover:bg-[#e04b00] text-white font-bold text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
-            >
-              {isLoading ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <ShieldCheck className="w-4 h-4" />
-              )}
-              <span>{isLoading ? 'Updating...' : 'Save New Password & Sign In'}</span>
             </button>
           </form>
         )}

@@ -22,7 +22,16 @@ import {
   isSupabaseConfigured,
   SUPABASE_STORAGE_BUCKET,
   SUPABASE_PAYMENT_BUCKET,
+  initialRecoverySnapshot,
+  getPasswordResetRedirectUrl,
+  clearRecoveryParamsFromUrl,
+  didSeeEarlyPasswordRecovery,
+  getEarlyRecoveryEmail,
+  resetEarlyPasswordRecoveryFlag,
+  verifyRecoveryTokenHashOnce,
 } from '../lib/supabase';
+
+export type RecoveryStatus = 'idle' | 'verifying' | 'ready' | 'invalid' | 'success';
 
 interface AdminUser {
   email: string;
@@ -41,6 +50,9 @@ interface StoreContextType {
   isLoadingStorefront: boolean;
   isAdminAuthenticated: boolean;
   isPasswordRecovery: boolean;
+  recoveryStatus: RecoveryStatus;
+  recoveryError: string | null;
+  recoveryEmail: string | null;
   adminUser: AdminUser | null;
   adminToken: string | null;
   activeView: string;
@@ -52,6 +64,7 @@ interface StoreContextType {
 
   // Navigation & UI
   setActiveView: (view: string) => void;
+  openResetPasswordPage: () => void;
   setSelectedCategory: (category: string) => void;
   setSelectedProductId: (id: string | null) => void;
   openProductDetail: (product: Product) => void;
@@ -469,11 +482,51 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   });
 
+  const initialHasTokenAttempt = Boolean(
+    (initialRecoverySnapshot.hasRecoveryType && initialRecoverySnapshot.hasImplicitTokens) ||
+      (initialRecoverySnapshot.tokenHash && initialRecoverySnapshot.hasRecoveryType) ||
+      (initialRecoverySnapshot.pkceCode && initialRecoverySnapshot.isResetRoute) ||
+      didSeeEarlyPasswordRecovery()
+  );
+
   const [adminUser, setAdminUser] = useState<AdminUser | null>(null);
   const [isAdminAuthenticated, setIsAdminAuthenticated] = useState<boolean>(false);
-  const [isPasswordRecovery, setIsPasswordRecovery] = useState<boolean>(false);
+  const [isPasswordRecovery, setIsPasswordRecovery] = useState<boolean>(() =>
+    Boolean(initialRecoverySnapshot.shouldTreatAsRecovery || didSeeEarlyPasswordRecovery())
+  );
+  const [recoveryStatus, setRecoveryStatus] = useState<RecoveryStatus>(() => {
+    if (initialRecoverySnapshot.urlError) return 'invalid';
+    if (didSeeEarlyPasswordRecovery()) return 'ready';
+    if (initialHasTokenAttempt) return 'verifying';
+    return 'idle';
+  });
+  const [recoveryError, setRecoveryError] = useState<string | null>(() => {
+    if (!initialRecoverySnapshot.urlError) return null;
+    if (initialRecoverySnapshot.urlErrorCode === 'otp_expired') {
+      return 'This password reset link has expired or was already used.';
+    }
+    return initialRecoverySnapshot.urlError;
+  });
+  const [recoveryEmail, setRecoveryEmail] = useState<string | null>(() =>
+    getEarlyRecoveryEmail()
+  );
 
-  const [activeView, setActiveView] = useState<string>('home');
+  const recoveryFlowActiveRef = React.useRef<boolean>(
+    Boolean(
+      initialRecoverySnapshot.shouldTreatAsRecovery ||
+        initialHasTokenAttempt ||
+        didSeeEarlyPasswordRecovery()
+    )
+  );
+  const recoveryResolvedRef = React.useRef<boolean>(
+    Boolean(initialRecoverySnapshot.urlError || didSeeEarlyPasswordRecovery())
+  );
+
+  const [activeView, setActiveView] = useState<string>(() =>
+    initialRecoverySnapshot.shouldTreatAsRecovery || didSeeEarlyPasswordRecovery()
+      ? 'reset-password'
+      : 'home'
+  );
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
   const [globalSearchQuery, setGlobalSearchQuery] = useState<string>('');
@@ -513,10 +566,45 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
-  // Hash navigation support (back/forward buttons)
+  const openResetPasswordPage = useCallback(() => {
+    setActiveView('reset-password');
+    try {
+      const origin = window.location.origin;
+      const pathname = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
+      if (pathname === '/' || /^\/reset-password$/i.test(pathname)) {
+        if (!/^\/reset-password\/?$/i.test(window.location.pathname)) {
+          window.history.pushState(null, '', `${origin}/reset-password`);
+        }
+      } else {
+        window.location.hash = '#/reset-password';
+      }
+    } catch {}
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  // Hash & history navigation support (back/forward buttons)
   useEffect(() => {
-    const syncFromHash = () => {
+    const syncFromLocation = () => {
+      const pathname = window.location.pathname || '/';
       const hash = window.location.hash || '';
+
+      // Never override an active password recovery page back to home
+      if (
+        /\/reset-password\/?$/i.test(pathname) ||
+        hash === '#/reset-password' ||
+        hash.startsWith('#/reset-password?') ||
+        hash.startsWith('#/reset-password/') ||
+        hash.includes('type=recovery') ||
+        hash.includes('error_code=otp_expired')
+      ) {
+        setActiveView('reset-password');
+        return;
+      }
+
+      if (recoveryFlowActiveRef.current) {
+        return;
+      }
+
       if (hash.startsWith('#/product/')) {
         const key = decodeURIComponent(hash.replace('#/product/', ''));
         const match = products.find(p => p.slug === key || p.id === key);
@@ -533,11 +621,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       } else if (hash === '#/contact') {
         setActiveView('contact');
       } else if (hash === '#/' || hash === '') {
-        setActiveView(prev => (prev === 'admin' ? prev : 'home'));
+        setActiveView(prev => (prev === 'admin' || prev === 'reset-password' ? prev : 'home'));
       }
     };
-    window.addEventListener('hashchange', syncFromHash);
-    return () => window.removeEventListener('hashchange', syncFromHash);
+    window.addEventListener('hashchange', syncFromLocation);
+    window.addEventListener('popstate', syncFromLocation);
+    return () => {
+      window.removeEventListener('hashchange', syncFromLocation);
+      window.removeEventListener('popstate', syncFromLocation);
+    };
   }, [products]);
 
   const loadSupabaseStorefront = useCallback(async () => {
@@ -671,9 +763,98 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (isSupabaseConfigured && supabase) {
       loadSupabaseStorefront();
 
+      let verifyTimer: ReturnType<typeof setTimeout> | null = null;
+      const enterRecoveryReady = (email?: string | null) => {
+        if (verifyTimer) {
+          clearTimeout(verifyTimer);
+          verifyTimer = null;
+        }
+        recoveryFlowActiveRef.current = true;
+        recoveryResolvedRef.current = true;
+        setIsPasswordRecovery(true);
+        setRecoveryStatus('ready');
+        setRecoveryError(null);
+        if (email) setRecoveryEmail(email);
+        setActiveView('reset-password');
+        clearRecoveryParamsFromUrl();
+      };
+
+      const enterRecoveryInvalid = (message: string) => {
+        if (verifyTimer) {
+          clearTimeout(verifyTimer);
+          verifyTimer = null;
+        }
+        recoveryFlowActiveRef.current = true;
+        recoveryResolvedRef.current = true;
+        setIsPasswordRecovery(true);
+        setRecoveryStatus('invalid');
+        setRecoveryError(message);
+        setActiveView('reset-password');
+        clearRecoveryParamsFromUrl();
+      };
+
+      // Case 1: Supabase returned an explicit error in the URL (e.g., otp_expired)
+      if (initialRecoverySnapshot.urlError && initialRecoverySnapshot.shouldTreatAsRecovery) {
+        const readableErr =
+          initialRecoverySnapshot.urlErrorCode === 'otp_expired'
+            ? 'This password reset link has expired or was already used.'
+            : initialRecoverySnapshot.urlError;
+        enterRecoveryInvalid(readableErr);
+      }
+      // Case 2: Direct token_hash recovery link (SSR/custom email template format)
+      else if (initialRecoverySnapshot.tokenHash && initialRecoverySnapshot.hasRecoveryType) {
+        recoveryFlowActiveRef.current = true;
+        setActiveView('reset-password');
+        setRecoveryStatus('verifying');
+        verifyRecoveryTokenHashOnce(initialRecoverySnapshot.tokenHash).then(res => {
+          if (res.error) {
+            enterRecoveryInvalid(res.error);
+          } else {
+            enterRecoveryReady(res.email);
+          }
+        });
+      }
+      // Case 3: Early PASSWORD_RECOVERY already fired before React mounted
+      else if (didSeeEarlyPasswordRecovery()) {
+        enterRecoveryReady(getEarlyRecoveryEmail());
+      }
+      // Case 4: Implicit recovery hash (#access_token=...&type=recovery) or PKCE code on /reset-password
+      else if (
+        (initialRecoverySnapshot.hasRecoveryType && initialRecoverySnapshot.hasImplicitTokens) ||
+        (initialRecoverySnapshot.pkceCode && initialRecoverySnapshot.isResetRoute)
+      ) {
+        recoveryFlowActiveRef.current = true;
+        setActiveView('reset-password');
+        setRecoveryStatus('verifying');
+        // Safety timeout: if Supabase fails to exchange an expired/cross-browser token, show a clear error instead of hanging
+        const client = supabase;
+        verifyTimer = setTimeout(() => {
+          if (!recoveryResolvedRef.current) {
+            client.auth.getSession().then(({ data }) => {
+              if (data?.session?.user) {
+                enterRecoveryReady(data.session.user.email);
+              } else {
+                enterRecoveryInvalid(
+                  'This password reset link has expired, was already used, or was opened in a different browser than where it was requested.'
+                );
+              }
+            });
+          }
+        }, 2500);
+      }
+
       supabase.auth.getSession().then(({ data }) => {
         const session = data?.session;
         if (session?.user) {
+          // If this tab opened via a recovery URL, treat the session as a valid recovery session
+          if (recoveryFlowActiveRef.current && !recoveryResolvedRef.current) {
+            enterRecoveryReady(session.user.email);
+            return;
+          }
+          if (recoveryFlowActiveRef.current) {
+            if (session.user.email) setRecoveryEmail(session.user.email);
+            return;
+          }
           checkAdminMembership(session.user.id, session.user.email, session.access_token);
         } else {
           setIsAdminAuthenticated(false);
@@ -686,13 +867,28 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         data: { subscription },
       } = supabase.auth.onAuthStateChange((event, session) => {
         if (event === 'PASSWORD_RECOVERY') {
-          setIsPasswordRecovery(true);
+          enterRecoveryReady(session?.user?.email || null);
+          return;
+        }
+        if (
+          recoveryFlowActiveRef.current &&
+          session?.user &&
+          (event === 'SIGNED_IN' || event === 'INITIAL_SESSION' || event === 'TOKEN_REFRESHED')
+        ) {
+          // In PKCE recovery flow, Supabase emits SIGNED_IN instead of PASSWORD_RECOVERY
+          if (!recoveryResolvedRef.current) {
+            enterRecoveryReady(session.user.email);
+          } else if (session.user.email) {
+            setRecoveryEmail(session.user.email);
+          }
           return;
         }
         if (session?.user) {
           checkAdminMembership(session.user.id, session.user.email, session.access_token);
         } else {
-          setIsPasswordRecovery(false);
+          if (!recoveryFlowActiveRef.current) {
+            setIsPasswordRecovery(false);
+          }
           setIsAdminAuthenticated(false);
           setAdminToken(null);
           setAdminUser(null);
@@ -703,6 +899,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       });
 
       return () => {
+        if (verifyTimer) clearTimeout(verifyTimer);
         subscription.unsubscribe();
       };
     }
@@ -964,10 +1161,16 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       } catch {}
     }
 
+    recoveryFlowActiveRef.current = false;
+    recoveryResolvedRef.current = false;
+    resetEarlyPasswordRecoveryFlag();
     setAdminToken(null);
     setAdminUser(null);
     setIsAdminAuthenticated(false);
     setIsPasswordRecovery(false);
+    setRecoveryStatus('idle');
+    setRecoveryError(null);
+    setRecoveryEmail(null);
     setActiveView('home');
     showNotification('Logged out from Admin Portal', 'info');
   };
@@ -982,19 +1185,24 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     if (isSupabaseConfigured && supabase) {
       try {
-        const redirectTo = `${window.location.origin}${window.location.pathname}`;
+        const redirectTo = getPasswordResetRedirectUrl();
         const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
           redirectTo,
         });
 
         if (error) {
-          const msg = error.message || 'Unable to send password reset email right now.';
+          const isRateLimit =
+            (error as any)?.status === 429 ||
+            /rate limit|over_email_send_rate_limit|too many/i.test(error.message || '');
+          const msg = isRateLimit
+            ? 'Email rate limit exceeded. Please wait before requesting another reset email (Supabase limits recovery emails per hour).'
+            : error.message || 'Unable to send password reset email right now.';
           showNotification(msg, 'error');
           return { success: false, error: msg };
         }
 
         const msg =
-          'If this email is registered, a password reset link has been sent. Open it to set a new password without your old password.';
+          'If this email is registered, a password reset link has been sent. Open it in this same browser to set a new password without your old password.';
         showNotification('Password reset instructions sent.', 'success');
         return { success: true, message: msg };
       } catch (err: any) {
@@ -1022,12 +1230,17 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return { success: false, error: 'New passwords do not match.' };
     }
     if (!isSupabaseConfigured || !supabase) {
-      return { success: false, error: 'Password recovery link is only supported with Supabase Auth.' };
+      return {
+        success: false,
+        error: 'Password recovery link is only supported with Supabase Auth.',
+      };
     }
 
     try {
       const { data: sessionData } = await supabase.auth.getSession();
       if (!sessionData?.session?.user) {
+        setRecoveryStatus('invalid');
+        setRecoveryError('Recovery session expired. Please request a new password reset link.');
         return {
           success: false,
           error: 'Recovery session expired. Please request a new password reset link.',
@@ -1044,14 +1257,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         return { success: false, error: msg };
       }
 
-      setIsPasswordRecovery(false);
-
-      // Clean recovery tokens from the URL bar without full reload
-      try {
-        if (window.location.hash.includes('access_token=') || window.location.hash.includes('type=recovery')) {
-          window.history.replaceState(null, '', window.location.pathname + window.location.search);
-        }
-      } catch {}
+      clearRecoveryParamsFromUrl();
 
       const user = updated?.user || sessionData.session.user;
       const membership = await checkAdminMembership(
@@ -1060,16 +1266,26 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         sessionData.session.access_token
       );
 
+      recoveryFlowActiveRef.current = false;
+      recoveryResolvedRef.current = true;
+      resetEarlyPasswordRecoveryFlag();
+      setIsPasswordRecovery(false);
+
       if (!membership.isAdmin) {
         await supabase.auth.signOut();
         const msg =
           membership.error ||
-          'Password updated, but this account does not have Admin permissions yet.';
+          'Password updated, but this account does not have Admin permissions in public.admin_users yet.';
+        setRecoveryStatus('success');
+        setRecoveryError(msg);
         showNotification(msg, 'error');
         return { success: false, error: msg };
       }
 
-      showNotification('Admin password reset successfully!', 'success');
+      setRecoveryStatus('success');
+      setRecoveryError(null);
+      setRecoveryEmail(user.email || null);
+      showNotification('Admin password updated successfully!', 'success');
       return { success: true };
     } catch (err: any) {
       const msg = err?.message || 'Failed to complete password reset.';
@@ -1079,13 +1295,16 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const cancelPasswordRecovery = async () => {
+    const wasActiveRecovery = recoveryStatus === 'ready' || recoveryStatus === 'verifying';
+    recoveryFlowActiveRef.current = false;
+    recoveryResolvedRef.current = false;
+    resetEarlyPasswordRecoveryFlag();
     setIsPasswordRecovery(false);
-    try {
-      if (window.location.hash.includes('access_token=') || window.location.hash.includes('type=recovery')) {
-        window.history.replaceState(null, '', window.location.pathname + window.location.search);
-      }
-    } catch {}
-    if (isSupabaseConfigured && supabase) {
+    setRecoveryStatus('idle');
+    setRecoveryError(null);
+    setRecoveryEmail(null);
+    clearRecoveryParamsFromUrl('/');
+    if (wasActiveRecovery && isSupabaseConfigured && supabase && !isAdminAuthenticated) {
       await supabase.auth.signOut().catch(() => {});
     }
   };
@@ -2279,6 +2498,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         isLoadingStorefront,
         isAdminAuthenticated,
         isPasswordRecovery,
+        recoveryStatus,
+        recoveryError,
+        recoveryEmail,
         adminUser,
         adminToken,
         activeView,
@@ -2288,6 +2510,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         trackingOrderId,
         notification,
         setActiveView,
+        openResetPasswordPage,
         setSelectedCategory,
         setSelectedProductId,
         openProductDetail,

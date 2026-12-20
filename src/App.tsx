@@ -15,6 +15,7 @@ import { OrderTrackModal } from './components/OrderTrackModal';
 import { InvoiceModal } from './components/InvoiceModal';
 import { AdminPanel } from './components/AdminPanel';
 import { AdminLoginModal } from './components/AdminLoginModal';
+import { ResetPasswordPage } from './components/ResetPasswordPage';
 import { AboutView } from './components/AboutView';
 import { ContactView } from './components/ContactView';
 import { PolicyModal } from './components/PolicyModal';
@@ -95,6 +96,35 @@ const MainApp: React.FC = () => {
     window.location.hash = '#/products';
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+
+  // Dedicated Password Recovery Page (handles valid tokens, expired links, and manual requests)
+  if (activeView === 'reset-password') {
+    return (
+      <ResetPasswordPage
+        onBackToStore={() => {
+          setActiveView('home');
+          try {
+            if (/\/reset-password\/?$/i.test(window.location.pathname)) {
+              window.history.pushState(null, '', '/');
+            } else if (window.location.hash.startsWith('#/reset-password')) {
+              window.location.hash = '#/';
+            }
+          } catch {}
+        }}
+        onOpenAdminLogin={() => setIsAdminLoginOpen(true)}
+        onOpenAdminPanel={() => {
+          setActiveView('admin');
+          try {
+            if (/\/reset-password\/?$/i.test(window.location.pathname)) {
+              window.history.pushState(null, '', '/');
+            } else if (window.location.hash.startsWith('#/reset-password')) {
+              window.location.hash = '#/';
+            }
+          } catch {}
+        }}
+      />
+    );
+  }
 
   // Full-screen Admin Console when authenticated
   if (activeView === 'admin' && isAdminAuthenticated) {
