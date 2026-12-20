@@ -1,59 +1,70 @@
 import React from 'react';
 import { useStore } from '../context/StoreContext';
-import { ArrowRight, ShieldCheck, Tag } from 'lucide-react';
+import { ArrowRight, Truck, Wallet } from 'lucide-react';
 
 export const PromoBanner: React.FC = () => {
-  const { settings, setActiveView } = useStore();
+  const { settings, setActiveView, setSelectedCategory } = useStore();
   const hp = settings.homepage;
 
   if (!hp.bannerEnabled) return null;
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 my-12">
-      <div className="relative rounded-3xl overflow-hidden border border-cyan-500/30 bg-gradient-to-r from-cyan-950/80 via-slate-900/80 to-blue-950/80 backdrop-blur-sm shadow-2xl shadow-cyan-950/30">
-        <div className="grid grid-cols-1 lg:grid-cols-12 items-center">
-          
-          <div className="lg:col-span-8 p-8 sm:p-12 space-y-4">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-500/20 text-cyan-300 text-xs font-bold uppercase tracking-wider border border-cyan-500/30">
-              <Tag className="w-3.5 h-3.5" />
-              <span>Special Offer</span>
+    <section className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
+      <div className="rounded-2xl overflow-hidden border border-[#f85606]/20 bg-gradient-to-r from-[#fff2eb] via-white to-[#fff7f3] shadow-[0_1px_6px_rgba(15,23,42,0.04)]">
+        <div className="grid grid-cols-1 md:grid-cols-12 items-center">
+          <div className="md:col-span-8 p-5 sm:p-8 space-y-3">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#f85606] text-white text-[11px] font-bold">
+              <Wallet className="w-3.5 h-3.5" />
+              <span>Easy Advance Delivery COD</span>
             </div>
 
-            <h2 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-white tracking-tight leading-tight">
-              {hp.bannerTitle}
+            <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight leading-snug text-balance">
+              {hp.bannerTitle || 'Pay Only Delivery Charge in Advance'}
             </h2>
 
-            <p className="text-slate-300 text-sm sm:text-base leading-relaxed max-w-xl">
-              {hp.bannerSubtitle}
+            <p className="text-xs sm:text-sm text-slate-600 leading-relaxed max-w-xl">
+              {hp.bannerSubtitle ||
+                'Confirm your order by sending only the delivery charge via Nagad, Rocket, Upay, or bKash. Pay the remaining product price in cash upon delivery.'}
             </p>
 
-            <div className="pt-2 flex flex-wrap items-center gap-4">
+            <div className="pt-1 flex flex-wrap items-center gap-3">
               <button
-                onClick={() => setActiveView('shop')}
-                className="px-6 py-3 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-bold text-sm tracking-wide shadow-lg shadow-cyan-400/25 transition-all flex items-center gap-2 cursor-pointer"
+                type="button"
+                onClick={() => {
+                  setSelectedCategory('ALL');
+                  setActiveView('shop');
+                  window.location.hash = '#/products';
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className="h-10 px-5 rounded-xl bg-[#f85606] hover:bg-[#e04b00] text-white font-bold text-xs sm:text-sm transition-colors inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
-                <span>{hp.bannerBtnText || "Explore Products"}</span>
+                <span>{hp.bannerBtnText || 'Shop Now'}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
 
-              <div className="flex items-center gap-2 text-xs text-slate-400">
-                <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                <span>Genuine Products & Nationwide Delivery</span>
-              </div>
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#059669]">
+                <Truck className="w-4 h-4" />
+                <span>Inside Dhaka ৳{settings.delivery.insideDhakaCharge} • Outside ৳{settings.delivery.outsideDhakaCharge}</span>
+              </span>
             </div>
           </div>
 
-          <div className="lg:col-span-4 h-64 lg:h-full relative overflow-hidden hidden sm:block">
+          <div className="hidden md:block md:col-span-4 h-full min-h-[200px] bg-slate-100">
             <img
-              src={hp.bannerImage || "./placeholder-product.svg"}
-              alt={hp.bannerTitle || "Special Offer"}
-              className="w-full h-full object-cover object-center opacity-80 hover:opacity-100 hover:scale-105 transition-all duration-500"
+              src={hp.bannerImage || './placeholder-product.svg'}
+              alt={hp.bannerTitle || 'Special Offer'}
+              referrerPolicy="no-referrer"
+              onError={e => {
+                const img = e.target as HTMLImageElement;
+                if (!img.src.endsWith('placeholder-product.svg')) {
+                  img.src = './placeholder-product.svg';
+                }
+              }}
+              className="w-full h-full object-cover object-center"
             />
-            <div className="absolute inset-0 bg-gradient-to-t lg:bg-gradient-to-r from-slate-900 via-transparent to-transparent" />
           </div>
-
         </div>
       </div>
-    </div>
+    </section>
   );
 };

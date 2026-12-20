@@ -1,15 +1,6 @@
 import React from 'react';
 import { useStore } from '../context/StoreContext';
-import { 
-  CheckCircle, 
-  MessageCircle, 
-  Truck, 
-  Clock, 
-  Printer, 
-  ShieldCheck, 
-  ArrowRight,
-  PhoneCall
-} from 'lucide-react';
+import { CheckCircle, MessageCircle, Truck, Printer } from 'lucide-react';
 
 interface OrderSuccessModalProps {
   orderId: string | null;
@@ -22,7 +13,7 @@ export const OrderSuccessModal: React.FC<OrderSuccessModalProps> = ({
   orderId,
   onClose,
   onTrackOrder,
-  onPrintInvoice
+  onPrintInvoice,
 }) => {
   const { orders, settings } = useStore();
 
@@ -32,158 +23,151 @@ export const OrderSuccessModal: React.FC<OrderSuccessModalProps> = ({
   if (!order) return null;
 
   const currency = settings.store?.currencySymbol || '৳';
+  const storeName = settings.store?.name || 'DX STORE';
   const whatsappNumber = settings.contact.whatsapp || '01761861680';
   const cleanWhatsApp = whatsappNumber.replace(/[^0-9]/g, '');
 
-  const waMessage = `Hello DX Security BD! 
+  const advancePaid = order.advanceAmount ?? 0;
+  const remainingCod = order.remainingCodAmount ?? Math.max(0, order.total - advancePaid);
+
+  const waMessage = `Hello ${storeName}!
 I have placed Order #${order.id}.
 Customer: ${order.customerName}
 Phone: ${order.phone}
 Total: ${currency}${order.total}
-Payment Method: ${order.paymentMethod.toUpperCase()}${
-    order.transactionId ? ` (TrxID: ${order.transactionId})` : ''
-  }
-Please confirm and arrange dispatch!`;
+Advance (${order.paymentMethod.toUpperCase()}): ${currency}${advancePaid}
+Remaining COD: ${currency}${remainingCod}${
+    order.transactionId ? `\nTrxID: ${order.transactionId}` : ''
+  }${order.paymentScreenshotUrl ? `\nPayment Screenshot Uploaded` : ''}
+Please confirm my order!`;
 
-  const waUrl = `https://wa.me/88${cleanWhatsApp.startsWith('88') ? cleanWhatsApp.slice(2) : cleanWhatsApp}?text=${encodeURIComponent(
-    waMessage
-  )}`;
+  const waUrl = `https://wa.me/88${
+    cleanWhatsApp.startsWith('88') ? cleanWhatsApp.slice(2) : cleanWhatsApp
+  }?text=${encodeURIComponent(waMessage)}`;
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-200">
-      <div 
-        className="relative w-full max-w-2xl bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl overflow-hidden p-6 sm:p-8 space-y-6 text-center"
+    <div
+      className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+      onClick={onClose}
+    >
+      <div
+        className="relative w-full max-w-xl bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden p-5 sm:p-8 space-y-5 text-center"
         onClick={e => e.stopPropagation()}
       >
-        {/* Success Icon */}
-        <div className="mx-auto w-16 h-16 rounded-full bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400">
-          <CheckCircle className="w-9 h-9" />
+        <div className="mx-auto w-14 h-14 rounded-full bg-emerald-100 text-[#059669] flex items-center justify-center">
+          <CheckCircle className="w-8 h-8" />
         </div>
 
-        <div>
-          <span className="text-xs uppercase font-mono font-bold tracking-widest text-cyan-400 bg-cyan-950 px-3 py-1 rounded-full border border-cyan-800">
-            Order Submitted Successfully
+        <div className="space-y-1">
+          <span className="inline-block text-[11px] font-bold uppercase tracking-wider text-[#059669] bg-emerald-50 px-3 py-1 rounded-full">
+            Order Placed Successfully
           </span>
-          <h2 className="text-2xl sm:text-3xl font-extrabold text-white mt-3">
+          <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 pt-1">
             Thank you, {order.customerName}!
           </h2>
-          <p className="text-sm text-slate-300 mt-1">
-            Your order has been received and queued for dispatch.
+          <p className="text-xs sm:text-sm text-slate-500">
+            Your order has been received and is pending verification.
           </p>
         </div>
 
-        {/* Order Card Overview */}
-        <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 sm:p-5 text-left space-y-3">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-3 border-b border-slate-800 gap-2">
+        <div className="bg-[#fafafa] border border-slate-200 rounded-xl p-4 text-left space-y-3 text-xs">
+          <div className="flex items-center justify-between pb-3 border-b border-slate-200 gap-2">
             <div>
-              <p className="text-xs text-slate-400">Order Reference ID</p>
-              <p className="text-xl font-black font-mono text-cyan-400">{order.id}</p>
+              <p className="text-slate-500">Order ID</p>
+              <p className="text-lg font-black font-mono text-[#f85606]">{order.id}</p>
             </div>
-            <div className="sm:text-right">
-              <p className="text-xs text-slate-400">Total Payable</p>
-              <p className="text-xl font-bold font-mono text-white">
-                {currency}{order.total.toLocaleString()}
+            <div className="text-right">
+              <p className="text-slate-500">Total Value</p>
+              <p className="text-lg font-extrabold text-slate-900 tabular-nums">
+                {currency}
+                {order.total.toLocaleString()}
               </p>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-            <div>
-              <span className="text-slate-400">Recipient Phone:</span>
-              <p className="font-mono text-slate-200 font-semibold">{order.phone}</p>
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="p-2.5 rounded-lg bg-[#fff2eb] border border-[#f85606]/20">
+              <p className="text-[10px] font-semibold text-slate-600">Advance ({order.paymentMethod.toUpperCase()})</p>
+              <p className="text-sm font-extrabold text-[#f85606] tabular-nums">
+                {currency}
+                {advancePaid.toLocaleString()}
+              </p>
             </div>
-            <div>
-              <span className="text-slate-400">Delivery Address:</span>
-              <p className="text-slate-200">{order.address}, {order.thana}, {order.district}</p>
+            <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200">
+              <p className="text-[10px] font-semibold text-slate-600">Remaining COD</p>
+              <p className="text-sm font-extrabold text-[#059669] tabular-nums">
+                {currency}
+                {remainingCod.toLocaleString()}
+              </p>
             </div>
           </div>
 
-          {/* Payment Status Notice */}
-          <div className="pt-2 border-t border-slate-800">
-            {order.paymentMethod === 'bkash' && (
-              <div className="p-3 rounded-xl bg-pink-950/40 border border-pink-800/80 text-xs text-pink-200 space-y-1">
-                <div className="flex items-center justify-between font-bold">
-                  <span>bKash Send Money Reference</span>
-                  <span className="px-2 py-0.5 rounded bg-pink-900 text-pink-300 font-mono text-[10px]">
-                    Status: Pending Verification
-                  </span>
-                </div>
-                <p className="text-[11px] text-pink-300">
-                  Transaction ID: <span className="font-mono font-bold text-white">{order.transactionId || 'Submitted'}</span> | Sender Number: <span className="font-mono font-bold text-white">{order.paymentPhoneNumber}</span>
-                </p>
-                <p className="text-[10px] text-slate-400">
-                  *Our verification desk checks the TrxID with bKash statement before dispatching your package.
-                </p>
-              </div>
+          <div className="space-y-1 text-slate-600">
+            <p>
+              Phone: <span className="font-mono font-semibold text-slate-900">{order.phone}</span>
+            </p>
+            <p>
+              Address:{' '}
+              <span className="text-slate-800">
+                {order.address}, {order.thana}, {order.district}
+              </span>
+            </p>
+            {order.transactionId && (
+              <p>
+                TrxID:{' '}
+                <span className="font-mono font-bold text-slate-900">{order.transactionId}</span>
+              </p>
             )}
-
-            {order.paymentMethod === 'nagad' && (
-              <div className="p-3 rounded-xl bg-orange-950/40 border border-orange-800/80 text-xs text-orange-200 space-y-1">
-                <div className="flex items-center justify-between font-bold">
-                  <span>Nagad Payment Reference</span>
-                  <span className="px-2 py-0.5 rounded bg-orange-900 text-orange-300 font-mono text-[10px]">
-                    Status: Pending Verification
-                  </span>
-                </div>
-                <p className="text-[11px] text-orange-300">
-                  Transaction ID: <span className="font-mono font-bold text-white">{order.transactionId}</span>
-                </p>
-              </div>
-            )}
-
-            {order.paymentMethod === 'cod' && (
-              <div className="p-3 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-300 flex items-center gap-2">
-                <Truck className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span>Cash on Delivery: Please keep exact cash ready for the courier.</span>
-              </div>
+            {order.paymentScreenshotUrl && (
+              <p className="text-[#059669] font-semibold">
+                Payment screenshot uploaded for verification
+              </p>
             )}
           </div>
         </div>
 
-        {/* Action CTAs */}
-        <div className="space-y-3">
-          {/* Direct WhatsApp Confirmation Button */}
+        <div className="space-y-2.5">
           <a
             href={waUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="w-full py-3.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm tracking-wide shadow-xl shadow-emerald-600/30 flex items-center justify-center gap-2 transition-all hover:scale-102"
+            className="w-full h-11 rounded-xl bg-[#059669] hover:bg-emerald-700 text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors"
           >
-            <MessageCircle className="w-5 h-5 fill-current" />
-            <span>Send Order Info to WhatsApp ({whatsappNumber})</span>
+            <MessageCircle className="w-4 h-4" />
+            <span>Confirm on WhatsApp ({whatsappNumber})</span>
           </a>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-2.5">
             <button
+              type="button"
               onClick={() => {
                 onClose();
                 onTrackOrder(order.id);
               }}
-              className="py-3 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 transition-colors flex items-center justify-center gap-2"
+              className="h-10 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
             >
-              <Truck className="w-4 h-4 text-cyan-400" />
-              <span>Track Live Status</span>
+              <Truck className="w-4 h-4 text-[#f85606]" />
+              <span>Track Order</span>
             </button>
 
             <button
+              type="button"
               onClick={() => onPrintInvoice(order.id)}
-              className="py-3 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 transition-colors flex items-center justify-center gap-2"
+              className="h-10 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
             >
-              <Printer className="w-4 h-4 text-emerald-400" />
-              <span>Print Official Invoice</span>
+              <Printer className="w-4 h-4 text-[#059669]" />
+              <span>Print Invoice</span>
             </button>
           </div>
         </div>
 
-        <div>
-          <button
-            onClick={onClose}
-            className="text-xs text-slate-400 hover:text-cyan-400 transition-colors underline"
-          >
-            Return to Store & Continue Shopping
-          </button>
-        </div>
-
+        <button
+          type="button"
+          onClick={onClose}
+          className="text-xs font-semibold text-slate-500 hover:text-[#f85606] underline cursor-pointer"
+        >
+          Continue Shopping
+        </button>
       </div>
     </div>
   );

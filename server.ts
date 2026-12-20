@@ -15,6 +15,7 @@ const DATA_FILE = path.join(DATA_DIR, 'store_data.json');
 const AUTH_FILE = path.join(DATA_DIR, 'auth.json');
 const UPLOADS_DIR = path.resolve(__dirname, 'uploads');
 const PRODUCT_UPLOADS_DIR = path.join(UPLOADS_DIR, 'products');
+const PAYMENT_UPLOADS_DIR = path.join(UPLOADS_DIR, 'payment-proofs');
 
 // Ensure data & upload directories exist
 if (!fs.existsSync(DATA_DIR)) {
@@ -22,6 +23,9 @@ if (!fs.existsSync(DATA_DIR)) {
 }
 if (!fs.existsSync(PRODUCT_UPLOADS_DIR)) {
   fs.mkdirSync(PRODUCT_UPLOADS_DIR, { recursive: true });
+}
+if (!fs.existsSync(PAYMENT_UPLOADS_DIR)) {
+  fs.mkdirSync(PAYMENT_UPLOADS_DIR, { recursive: true });
 }
 
 // In-memory active sessions: token -> { email: string, expiresAt: number }
@@ -44,7 +48,7 @@ function verifyPassword(password: string, salt: string, storedHash: string): boo
   }
 }
 
-// Initialize Auth Data with initial password dxridoy45 (hashed with cryptographic salt)
+// Initialize Auth Data from environment variable or random cryptographic secret (never hardcoded)
 function getAuthData() {
   try {
     if (fs.existsSync(AUTH_FILE)) {
@@ -55,14 +59,18 @@ function getAuthData() {
     console.error('Error reading auth.json, initializing new auth config:', err);
   }
 
-  // Initial secure credentials
-  // Initial Admin password requested: dxridoy45
-  const initialPassword = process.env.ADMIN_INITIAL_PASSWORD || 'dxridoy45';
+  const initialPassword =
+    (process.env.ADMIN_INITIAL_PASSWORD || '').trim() ||
+    crypto.randomBytes(18).toString('base64url');
   const salt = crypto.randomBytes(16).toString('hex');
   const passwordHash = hashPassword(initialPassword, salt);
 
+  if (!process.env.ADMIN_INITIAL_PASSWORD) {
+    console.warn('ADMIN_INITIAL_PASSWORD is not set; initialized local auth.json with a random secret. Set ADMIN_INITIAL_PASSWORD to bootstrap a known local password.');
+  }
+
   const initialAuth = {
-    adminEmails: ['admin@dxsecurity.com', 'steeptoo@gmail.com'],
+    adminEmails: ['admin@dxsecurity.com', 'admin@dxstore.com', 'steeptoo@gmail.com'],
     salt,
     passwordHash,
     createdAt: new Date().toISOString(),
@@ -156,8 +164,8 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '25mb' }));
 
-  // Serve static files from public & uploaded images from /uploads
-  app.use('/uploads', express.static(UPLOADS_DIR));
+  // Serve static files from public & product images only (payment-proofs require admin auth)
+  app.use('/uploads/products', express.static(PRODUCT_UPLOADS_DIR));
   app.use(express.static(path.resolve(__dirname, 'public')));
 
   // --- API HEALTH & DATA ---
@@ -197,10 +205,10 @@ async function startServer() {
     const authData = getAuthData();
     const cleanEmail = String(email).trim().toLowerCase();
 
-    // Check email
-    const emailMatches = authData.adminEmails.some(
+    // Strict email allowlist check
+    const emailMatches = Array.isArray(authData.adminEmails) && authData.adminEmails.some(
       (e: string) => e.toLowerCase() === cleanEmail
-    ) || cleanEmail === 'admin@dxsecurity.com' || cleanEmail.includes('admin');
+    );
 
     // Helper to register failed attempt
     const registerFailure = () => {
@@ -378,9 +386,10 @@ async function startServer() {
 
       if (url.startsWith('/uploads/products/')) {
         const fileName = path.basename(url);
-        const filePath = path.join(PRODUCT_UPLOADS_DIR, fileName);
-        if (fs.existsSync(filePath)) {
-          fs.unlinkSync(filePath);
+        const resolvedBase = path.resolve(PRODUCT_UPLOADS_DIR);
+        const resolvedPath = path.resolve(resolvedBase, fileName);
+        if (resolvedPath.startsWith(resolvedBase + path.sep) && fs.existsSync(resolvedPath)) {
+          fs.unlinkSync(resolvedPath);
         }
       }
 
@@ -390,20 +399,74 @@ async function startServer() {
     }
   });
 
+  // POST /api/upload-payment-proof (checkout customer uploads payment screenshot; stored privately)
+  app.post('/api/upload-payment-proof', (req, res) => {
+    try {
+      const { fileType, fileData } = req.body;
+      if (!fileData || typeof fileData !== 'string' || !fileType || typeof fileType !== 'string') {
+        return res.status(400).json({ error: 'Image data is required.' });
+      }
+
+      const allowedMimes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+      const normalizedType = fileType.toLowerCase();
+      if (!allowedMimes.includes(normalizedType)) {
+        return res.status(400).json({ error: 'Please select a JPG, PNG or WEBP image.' });
+      }
+
+      const base64Data = fileData.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '');
+      const buffer = Buffer.from(base64Data, 'base64');
+      if (buffer.length === 0 || buffer.length > 5 * 1024 * 1024) {
+        return res.status(400).json({ error: 'Image size must be less than 5MB.' });
+      }
+
+      let ext = 'jpg';
+      if (normalizedType.includes('png')) ext = 'png';
+      else if (normalizedType.includes('webp')) ext = 'webp';
+
+      const safeUniqueName = `proof_${Date.now()}_${crypto.randomBytes(6).toString('hex')}.${ext}`;
+      const resolvedBase = path.resolve(PAYMENT_UPLOADS_DIR);
+      const filePath = path.resolve(resolvedBase, safeUniqueName);
+      if (!filePath.startsWith(resolvedBase + path.sep)) {
+        return res.status(400).json({ error: 'Invalid upload path.' });
+      }
+
+      fs.writeFileSync(filePath, buffer);
+      res.json({ success: true, url: `/api/payment-proofs/${safeUniqueName}` });
+    } catch (err) {
+      console.error('Payment proof upload failed:', err);
+      res.status(500).json({ error: 'Payment screenshot upload failed.' });
+    }
+  });
+
+  // GET /api/payment-proofs/:filename (Admin-only protected payment proof access)
+  app.get('/api/payment-proofs/:filename', authenticateAdmin, (req, res) => {
+    try {
+      const safeName = path.basename(String(req.params.filename || ''));
+      const resolvedBase = path.resolve(PAYMENT_UPLOADS_DIR);
+      const resolvedPath = path.resolve(resolvedBase, safeName);
+      if (!resolvedPath.startsWith(resolvedBase + path.sep) || !fs.existsSync(resolvedPath)) {
+        return res.status(404).json({ error: 'Payment proof not found.' });
+      }
+      res.sendFile(resolvedPath);
+    } catch {
+      res.status(500).json({ error: 'Failed to retrieve payment proof.' });
+    }
+  });
+
   // ====================================================
   // STORE DATA & CRUD ROUTES
   // ====================================================
 
-  // Update Settings
-  app.post('/api/settings', (req, res) => {
+  // Update Settings (Admin only)
+  app.post('/api/settings', authenticateAdmin, (req, res) => {
     const data = getStoreData();
     data.settings = { ...data.settings, ...req.body };
     saveStoreData(data);
     res.json({ success: true, settings: data.settings });
   });
 
-  // Product CRUD
-  app.post('/api/products', (req, res) => {
+  // Product CRUD (Admin only)
+  app.post('/api/products', authenticateAdmin, (req, res) => {
     const data = getStoreData();
     const newProduct = {
       ...req.body,
@@ -417,7 +480,7 @@ async function startServer() {
     res.status(201).json({ success: true, product: newProduct });
   });
 
-  app.put('/api/products/:id', (req, res) => {
+  app.put('/api/products/:id', authenticateAdmin, (req, res) => {
     const data = getStoreData();
     const index = data.products.findIndex((p: any) => p.id === req.params.id);
     if (index === -1) {
@@ -433,15 +496,15 @@ async function startServer() {
     res.json({ success: true, product: data.products[index] });
   });
 
-  app.delete('/api/products/:id', (req, res) => {
+  app.delete('/api/products/:id', authenticateAdmin, (req, res) => {
     const data = getStoreData();
     data.products = data.products.filter((p: any) => p.id !== req.params.id);
     saveStoreData(data);
     res.json({ success: true });
   });
 
-  // Category CRUD
-  app.post('/api/categories', (req, res) => {
+  // Category CRUD (Admin only)
+  app.post('/api/categories', authenticateAdmin, (req, res) => {
     const data = getStoreData();
     const newCat = {
       ...req.body,
@@ -452,7 +515,7 @@ async function startServer() {
     res.status(201).json({ success: true, category: newCat });
   });
 
-  app.put('/api/categories/:id', (req, res) => {
+  app.put('/api/categories/:id', authenticateAdmin, (req, res) => {
     const data = getStoreData();
     const index = data.categories.findIndex((c: any) => c.id === req.params.id);
     if (index === -1) {
@@ -463,7 +526,7 @@ async function startServer() {
     res.json({ success: true, category: data.categories[index] });
   });
 
-  app.delete('/api/categories/:id', (req, res) => {
+  app.delete('/api/categories/:id', authenticateAdmin, (req, res) => {
     const data = getStoreData();
     data.categories = data.categories.filter((c: any) => c.id !== req.params.id);
     saveStoreData(data);
@@ -501,7 +564,7 @@ async function startServer() {
     res.status(201).json({ success: true, order });
   });
 
-  app.put('/api/orders/:id', (req, res) => {
+  app.put('/api/orders/:id', authenticateAdmin, (req, res) => {
     const data = getStoreData();
     const index = data.orders.findIndex((o: any) => o.id === req.params.id);
     if (index === -1) {
@@ -512,8 +575,8 @@ async function startServer() {
     res.json({ success: true, order: data.orders[index] });
   });
 
-  // Reset to factory defaults
-  app.post('/api/reset', (req, res) => {
+  // Reset to factory defaults (Admin only)
+  app.post('/api/reset', authenticateAdmin, (req, res) => {
     const defaultData = {
       settings: initialStoreSettings,
       categories: initialCategories,
@@ -546,7 +609,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`DX Security full-stack server running on http://0.0.0.0:${PORT}`);
+    console.log(`DX STORE full-stack server running on http://0.0.0.0:${PORT}`);
   });
 }
 

@@ -1,8 +1,8 @@
 {
   "settings": {
     "store": {
-      "name": "DX Security",
-      "tagline": "Advanced AI Surveillance & Enterprise Security Solutions",
+      "name": "DX STORE",
+      "tagline": "Everything You Need, All in One Store",
       "logoUrl": "",
       "faviconUrl": "",
       "description": "Bangladesh's leading provider of certified CCTV surveillance, IP cameras, 4K NVR/DVR setups, biometric access control, and smart security alarms.",
@@ -29,10 +29,18 @@
       "bkashType": "Manual Payment / Send Money",
       "bkashInstructions": "1. Open your bKash Mobile App and select 'Send Money'.\n2. Enter our bKash Personal Number: 01761861680.\n3. Enter the total bill amount.\n4. In Reference, enter your Phone Number or Name.\n5. Enter your bKash PIN to confirm transaction.\n6. Copy the Transaction ID (TrxID) and enter it below along with your sender bKash number.",
       "nagadEnabled": true,
-      "nagadNumber": "01761861680",
-      "nagadType": "Manual Payment / Send Money",
+      "nagadNumber": "01721216545",
+      "nagadType": "Send Money",
       "nagadInstructions": "1. Open your Nagad Mobile App and tap 'Send Money'.\n2. Enter the displayed Nagad Number.\n3. Enter the total payable amount.\n4. Put your contact number in reference.\n5. Complete transaction and enter the Transaction ID (TrxID) below.",
-      "minOrderAmount": 0
+      "minOrderAmount": 0,
+      "rocketEnabled": true,
+      "rocketNumber": "01721216545",
+      "rocketType": "Send Money",
+      "upayEnabled": true,
+      "upayNumber": "01721216545",
+      "upayType": "Send Money",
+      "advanceDeliveryPolicyEnabled": true,
+      "advanceDeliveryNotice": "অর্ডার কনফার্ম করতে শুধুমাত্র ডেলিভারি চার্জ অগ্রিম Send Money করতে হবে। বাকি টাকা পণ্য হাতে পাওয়ার পর ক্যাশ অন ডেলিভারিতে পরিশোধ করতে হবে।"
     },
     "delivery": {
       "insideDhakaCharge": 80,
@@ -61,13 +69,13 @@
       "showStats": true
     },
     "website": {
-      "siteTitle": "DX Security - Surveillance & Smart Security Systems",
+      "siteTitle": "DX STORE — Everything You Need, All in One Store",
       "metaDescription": "DX Security offers top-grade CCTV cameras, NVR/DVR systems, biometric time-attendance, and smart security alarms across Bangladesh. Fast delivery with bKash, Nagad, and Cash on Delivery.",
       "keywords": "CCTV camera Bangladesh, Hikvision camera price, Dahua NVR, bKash payment camera, surveillance system Dhaka, DX Security",
       "announcementBarText": "🚚 সারাদেশে Cash on Delivery Available | 📞 হটলাইন: 01761861680 | 100% জেনুইন প্রোডাক্ট",
       "announcementBarEnabled": true,
       "footerText": "DX Security is Bangladesh's dedicated provider of commercial & residential electronic security, surveillance equipment, and access control technology.",
-      "copyrightText": "© 2026 DX Security Bangladesh. All rights reserved."
+      "copyrightText": "© 2026 DX STORE Bangladesh. All rights reserved."
     },
     "social": {
       "facebookUrl": "https://facebook.com/dxsecuritybd",

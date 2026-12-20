@@ -1,4 +1,4 @@
-export type PaymentMethod = 'cod' | 'bkash' | 'nagad';
+export type PaymentMethod = 'cod' | 'bkash' | 'nagad' | 'rocket' | 'upay';
 
 export type PaymentStatus = 'Pending' | 'Verified' | 'Rejected';
 
@@ -30,6 +30,9 @@ export interface Product {
   specifications: ProductSpec[];
   features: string[];
   warranty: string;
+  rating?: number | null;
+  soldCount?: number | null;
+  promoBadge?: string;
   createdAt?: string;
 }
 
@@ -64,10 +67,13 @@ export interface Order {
   subtotal: number;
   deliveryCharge: number;
   total: number;
+  advanceAmount?: number;
+  remainingCodAmount?: number;
   paymentMethod: PaymentMethod;
   paymentStatus: PaymentStatus;
   paymentPhoneNumber?: string;
   transactionId?: string;
+  paymentScreenshotUrl?: string;
   orderStatus: OrderStatus;
   createdAt: string;
   updatedAt: string;
@@ -124,6 +130,16 @@ export interface StoreSettings {
     nagadNumber: string;
     nagadType: string;
     nagadInstructions: string;
+    rocketEnabled: boolean;
+    rocketNumber: string;
+    rocketType: string;
+    rocketInstructions: string;
+    upayEnabled: boolean;
+    upayNumber: string;
+    upayType: string;
+    upayInstructions: string;
+    advanceDeliveryPolicyEnabled: boolean;
+    advanceDeliveryNotice: string;
     minOrderAmount: number;
   };
   delivery: {

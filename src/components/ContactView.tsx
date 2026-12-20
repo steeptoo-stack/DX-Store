@@ -8,6 +8,7 @@ export const ContactView: React.FC = () => {
   const [phone, setPhone] = useState('');
   const [message, setMessage] = useState('');
 
+  const storeName = settings.store?.name || 'DX STORE';
   const hotline = settings.contact.phone || '01761861680';
   const whatsapp = settings.contact.whatsapp || '01761861680';
   const cleanWA = whatsapp.replace(/[^0-9]/g, '');
@@ -19,164 +20,159 @@ export const ContactView: React.FC = () => {
       return;
     }
 
-    const waText = `Hello DX Security Bangladesh!
+    const waText = `Hello ${storeName}!
 Inquiry from Website:
 Name: ${name}
 Phone: ${phone}
 Message: ${message}`;
 
-    const waUrl = `https://wa.me/88${cleanWA.startsWith('88') ? cleanWA.slice(2) : cleanWA}?text=${encodeURIComponent(
-      waText
-    )}`;
+    const waUrl = `https://wa.me/88${
+      cleanWA.startsWith('88') ? cleanWA.slice(2) : cleanWA
+    }?text=${encodeURIComponent(waText)}`;
 
-    window.open(waUrl, '_blank');
-    showNotification('Inquiry redirected to WhatsApp Technical Desk', 'success');
+    window.open(waUrl, '_blank', 'noopener,noreferrer');
+    showNotification('Inquiry opened in WhatsApp Support', 'success');
     setName('');
     setPhone('');
     setMessage('');
   };
 
   return (
-    <div className="py-12 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto space-y-12">
-      <div className="text-center space-y-3 max-w-2xl mx-auto">
-        <span className="text-xs font-mono font-bold uppercase tracking-widest text-cyan-400 bg-cyan-950 px-3 py-1 rounded-full border border-cyan-800">
-          Customer Support & Quotations
+    <div className="py-8 sm:py-12 px-3 sm:px-6 lg:px-8 max-w-6xl mx-auto space-y-8">
+      <div className="text-center space-y-2 max-w-2xl mx-auto">
+        <span className="inline-block text-xs font-bold uppercase tracking-wider text-[#f85606] bg-[#fff2eb] px-3 py-1 rounded-full">
+          Customer Support
         </span>
-        <h1 className="text-3xl font-extrabold text-white">Contact {settings.store.name || 'DX Security'}</h1>
-        <p className="text-sm text-slate-300">
-          {settings.contact.supportMessage || 'Call or WhatsApp our support desk for product inquiries, order updates, and quotations.'}
+        <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900">Contact {storeName}</h1>
+        <p className="text-sm text-slate-600">
+          {settings.contact.supportMessage ||
+            'Call or WhatsApp our support desk for product inquiries, order updates, and quotations.'}
         </p>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        
-        {/* Contact Info Cards */}
-        <div className="lg:col-span-5 space-y-4">
-          <div className="p-6 rounded-3xl bg-slate-900 border border-slate-800 space-y-5">
-            <h3 className="font-bold text-white text-base border-b border-slate-800 pb-2">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="lg:col-span-5">
+          <div className="p-6 rounded-2xl bg-white border border-slate-200 space-y-5">
+            <h3 className="font-bold text-slate-900 text-base border-b border-slate-100 pb-2.5">
               Get in Touch Directly
             </h3>
 
-            {/* Phone */}
-            <div className="flex items-start gap-3.5">
-              <div className="w-10 h-10 rounded-xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-cyan-400 shrink-0">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-[#fff2eb] text-[#f85606] flex items-center justify-center shrink-0">
                 <Phone className="w-5 h-5" />
               </div>
               <div>
-                <p className="text-xs text-slate-400">Customer Hotline</p>
-                <a href={`tel:${hotline}`} className="text-sm font-bold font-mono text-white hover:text-cyan-400">
+                <p className="text-xs text-slate-500">Customer Hotline</p>
+                <a
+                  href={`tel:${hotline}`}
+                  className="text-sm font-bold font-mono text-slate-900 hover:text-[#f85606]"
+                >
                   {hotline}
                 </a>
               </div>
             </div>
 
-            {/* WhatsApp */}
-            <div className="flex items-start gap-3.5">
-              <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-emerald-50 text-[#059669] flex items-center justify-center shrink-0">
                 <MessageCircle className="w-5 h-5" />
               </div>
               <div>
-                <p className="text-xs text-slate-400">WhatsApp Instant Chat</p>
-                <span className="text-sm font-bold font-mono text-emerald-400">
-                  {whatsapp}
-                </span>
-                <p className="text-[10px] text-slate-500">Live support Saturday - Thursday</p>
+                <p className="text-xs text-slate-500">WhatsApp Instant Chat</p>
+                <span className="text-sm font-bold font-mono text-[#059669]">{whatsapp}</span>
+                <p className="text-[11px] text-slate-400">Fast response during operating hours</p>
               </div>
             </div>
 
-            {/* Email */}
-            {settings.contact.email !== 'Not configured' && (
-              <div className="flex items-start gap-3.5">
-                <div className="w-10 h-10 rounded-xl bg-blue-500/10 border border-blue-500/30 flex items-center justify-center text-blue-400 shrink-0">
+            {settings.contact.email && settings.contact.email !== 'Not configured' && (
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
                   <Mail className="w-5 h-5" />
                 </div>
                 <div>
-                  <p className="text-xs text-slate-400">Official Email</p>
-                  <a href={`mailto:${settings.contact.email}`} className="text-xs font-mono text-white hover:text-cyan-400">
+                  <p className="text-xs text-slate-500">Official Email</p>
+                  <a
+                    href={`mailto:${settings.contact.email}`}
+                    className="text-xs font-mono text-slate-800 hover:text-[#f85606] break-all"
+                  >
                     {settings.contact.email}
                   </a>
                 </div>
               </div>
             )}
 
-            {/* Address */}
-            <div className="flex items-start gap-3.5">
-              <div className="w-10 h-10 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-300 shrink-0">
-                <MapPin className="w-5 h-5 text-cyan-400" />
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center shrink-0">
+                <MapPin className="w-5 h-5 text-[#f85606]" />
               </div>
               <div>
-                <p className="text-xs text-slate-400">Physical Store Location</p>
-                <p className="text-xs text-slate-200 leading-snug">
-                  {settings.contact.address}
-                </p>
+                <p className="text-xs text-slate-500">Store Address</p>
+                <p className="text-xs text-slate-700 leading-snug">{settings.contact.address}</p>
               </div>
             </div>
 
-            {/* Business hours */}
-            <div className="flex items-start gap-3.5">
-              <div className="w-10 h-10 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-300 shrink-0">
-                <Clock className="w-5 h-5 text-amber-400" />
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+                <Clock className="w-5 h-5" />
               </div>
               <div>
-                <p className="text-xs text-slate-400">Operating Hours</p>
-                <p className="text-xs text-slate-200">
-                  {settings.contact.businessHours}
-                </p>
+                <p className="text-xs text-slate-500">Operating Hours</p>
+                <p className="text-xs text-slate-700">{settings.contact.businessHours}</p>
               </div>
             </div>
-
           </div>
         </div>
 
-        {/* Message form */}
         <div className="lg:col-span-7">
-          <form onSubmit={handleSubmit} className="p-6 sm:p-8 rounded-3xl bg-slate-900 border border-slate-800 space-y-4">
+          <form
+            onSubmit={handleSubmit}
+            className="p-6 sm:p-8 rounded-2xl bg-white border border-slate-200 space-y-4"
+          >
             <div>
-              <h3 className="font-bold text-white text-base">Send a Product Inquiry</h3>
-              <p className="text-xs text-slate-400 mt-0.5">
-                Have questions about product specifications, availability, bulk pricing, or delivery? Send us a message!
+              <h3 className="font-bold text-slate-900 text-base">Send a Product Inquiry</h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Questions about specifications, stock, or delivery? Message us directly.
               </p>
             </div>
 
             <div className="space-y-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Your Full Name <span className="text-red-400">*</span>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Your Full Name <span className="text-red-500">*</span>
                 </label>
                 <input
                   type="text"
                   value={name}
                   onChange={e => setName(e.target.value)}
                   placeholder="e.g. Asif Mahmud"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:ring-1 focus:ring-cyan-500"
+                  className="w-full h-11 px-3.5 rounded-xl bg-[#f5f5f5] border border-slate-200 text-sm text-slate-900 focus:bg-white focus:border-[#f85606] focus:outline-none"
                   required
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Mobile Phone Number <span className="text-red-400">*</span>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Mobile Phone Number <span className="text-red-500">*</span>
                 </label>
                 <input
                   type="tel"
                   value={phone}
                   onChange={e => setPhone(e.target.value)}
                   placeholder="01xxxxxxxxx"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono text-white focus:outline-none focus:ring-1 focus:ring-cyan-500"
+                  className="w-full h-11 px-3.5 rounded-xl bg-[#f5f5f5] border border-slate-200 text-sm font-mono text-slate-900 focus:bg-white focus:border-[#f85606] focus:outline-none"
                   required
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Inquiry / Product Requirements <span className="text-red-400">*</span>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Message <span className="text-red-500">*</span>
                 </label>
                 <textarea
                   rows={4}
                   value={message}
                   onChange={e => setMessage(e.target.value)}
-                  placeholder="Tell us what you are looking for (e.g. product inquiry, specifications, bulk order, or delivery details...)"
-                  className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:ring-1 focus:ring-cyan-500"
+                  placeholder="Tell us about your order or product question..."
+                  className="w-full p-3.5 rounded-xl bg-[#f5f5f5] border border-slate-200 text-sm text-slate-900 focus:bg-white focus:border-[#f85606] focus:outline-none"
                   required
                 />
               </div>
@@ -184,14 +180,13 @@ Message: ${message}`;
 
             <button
               type="submit"
-              className="w-full py-3.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-500 hover:from-cyan-400 hover:to-blue-400 text-slate-950 font-bold text-sm tracking-wide shadow-lg shadow-cyan-500/20 transition-all flex items-center justify-center gap-2 cursor-pointer"
+              className="w-full h-12 rounded-xl bg-[#f85606] hover:bg-[#e04b00] text-white font-bold text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer"
             >
               <Send className="w-4 h-4" />
-              <span>Send Message to WhatsApp Desk</span>
+              <span>Send Message via WhatsApp</span>
             </button>
           </form>
         </div>
-
       </div>
     </div>
   );

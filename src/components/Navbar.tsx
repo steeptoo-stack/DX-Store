@@ -1,18 +1,21 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { useStore } from '../context/StoreContext';
-import { 
-  Shield, 
-  Search, 
-  ShoppingCart, 
-  Phone, 
-  MessageCircle, 
-  Lock, 
-  Menu, 
-  X, 
-  Truck, 
-  CheckCircle, 
+import {
+  Search,
+  ShoppingCart,
+  Heart,
+  Menu,
+  X,
+  Truck,
+  ChevronDown,
+  Phone,
+  MessageCircle,
+  Lock,
+  Home,
+  LayoutGrid,
+  User,
+  ShoppingBag,
   Tag,
-  ChevronDown
 } from 'lucide-react';
 
 interface NavbarProps {
@@ -24,283 +27,550 @@ interface NavbarProps {
 export const Navbar: React.FC<NavbarProps> = ({
   onOpenCart,
   onOpenTrackOrder,
-  onOpenAdminLogin
+  onOpenAdminLogin,
 }) => {
-  const { 
-    settings, 
-    cartCount, 
-    categories, 
-    activeView, 
-    setActiveView, 
+  const {
+    settings,
+    cartCount,
+    wishlistIds,
+    categories,
+    activeView,
+    setActiveView,
     setSelectedCategory,
-    isAdminAuthenticated 
+    globalSearchQuery,
+    setGlobalSearchQuery,
+    isAdminAuthenticated,
   } = useStore();
+
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [categoryDropdownOpen, setCategoryDropdownOpen] = useState(false);
+  const [localSearch, setLocalSearch] = useState(globalSearchQuery);
+  const dropdownRef = useRef<HTMLDivElement>(null);
 
+  useEffect(() => {
+    setLocalSearch(globalSearchQuery);
+  }, [globalSearchQuery]);
+
+  useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+        setCategoryDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
+
+  const phone = settings.contact.phone || '01761861680';
   const whatsappNumber = settings.contact.whatsapp || '01761861680';
   const cleanWhatsApp = whatsappNumber.replace(/[^0-9]/g, '');
-  const waUrl = `https://wa.me/88${cleanWhatsApp.startsWith('88') ? cleanWhatsApp.slice(2) : cleanWhatsApp}?text=${encodeURIComponent(
-    `Hello ${settings.store.name || 'DX Security'}! I have an inquiry regarding your products.`
-  )}`;
+  const storeName = settings.store?.name || 'DX STORE';
+  const tagline = settings.store?.tagline || 'Everything You Need, All in One Store';
+  const waUrl = `https://wa.me/88${
+    cleanWhatsApp.startsWith('88') ? cleanWhatsApp.slice(2) : cleanWhatsApp
+  }?text=${encodeURIComponent(`Hello ${storeName}! I have an inquiry regarding your products.`)}`;
 
   const handleNavClick = (view: string) => {
     setActiveView(view);
     setMobileMenuOpen(false);
+    setCategoryDropdownOpen(false);
+    if (view === 'home') {
+      window.location.hash = '#/';
+    } else if (view === 'shop') {
+      window.location.hash = '#/products';
+    } else if (view === 'wishlist') {
+      window.location.hash = '#/wishlist';
+    } else if (view === 'about') {
+      window.location.hash = '#/about';
+    } else if (view === 'contact') {
+      window.location.hash = '#/contact';
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setGlobalSearchQuery(localSearch.trim());
+    setActiveView('shop');
+    window.location.hash = '#/products';
+    setMobileMenuOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const enabledCategories = categories.filter(c => c.isEnabled);
+
   return (
-    <header className="sticky top-0 z-30 bg-slate-950/45 backdrop-blur-[2px] border-b border-slate-800/60 shadow-xl shadow-black/30">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between h-20 gap-4">
-          
-          {/* Logo & Brand */}
-          <div 
-            onClick={() => handleNavClick('home')}
-            className="flex items-center gap-3 cursor-pointer group select-none"
-          >
-            <div className="relative flex items-center justify-center w-11 h-11 rounded-xl bg-gradient-to-tr from-cyan-600 via-cyan-500 to-blue-600 shadow-lg shadow-cyan-500/25 group-hover:scale-105 transition-transform duration-200">
-              <Shield className="w-6 h-6 text-white" />
-              <div className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-emerald-500 border-2 border-slate-950 flex items-center justify-center">
-                <CheckCircle className="w-2.5 h-2.5 text-slate-950" />
-              </div>
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-2xl font-black tracking-tight text-white group-hover:text-cyan-400 transition-colors">
-                  {settings.store.name || 'DX Security'}
-                </span>
-                <span className="text-[10px] uppercase font-bold tracking-widest bg-cyan-950 text-cyan-400 border border-cyan-800/80 px-1.5 py-0.5 rounded">
-                  BD
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-400 hidden sm:block tracking-wide truncate max-w-[200px]">
-                {settings.store.tagline || 'Multi-Category Online Store'}
-              </p>
-            </div>
-          </div>
-
-          {/* Desktop Nav Links */}
-          <nav className="hidden lg:flex items-center gap-6 text-sm font-medium text-slate-300">
+    <>
+      <header className="sticky top-0 z-30 bg-white border-b border-slate-200 shadow-[0_1px_6px_rgba(15,23,42,0.06)]">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
+          {/* Primary Row */}
+          <div className="flex items-center justify-between h-16 sm:h-[68px] gap-2 sm:gap-4">
+            {/* Brand Logo */}
             <button
+              type="button"
               onClick={() => handleNavClick('home')}
-              className={`hover:text-cyan-400 transition-colors ${
-                activeView === 'home' ? 'text-cyan-400 font-semibold' : ''
-              }`}
+              className="flex items-center gap-2 sm:gap-2.5 cursor-pointer group shrink-0 text-left focus:outline-none"
             >
-              Home
-            </button>
-            <button
-              onClick={() => {
-                setSelectedCategory('ALL');
-                handleNavClick('shop');
-              }}
-              className={`hover:text-cyan-400 transition-colors ${
-                activeView === 'shop' ? 'text-cyan-400 font-semibold' : ''
-              }`}
-            >
-              All Products
+              <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#f85606] text-white flex items-center justify-center shadow-sm shadow-[#f85606]/25 group-hover:bg-[#e04b00] transition-colors shrink-0">
+                <ShoppingBag className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-lg sm:text-xl font-black tracking-tight text-slate-900 whitespace-nowrap leading-none">
+                    {storeName}
+                  </span>
+                  <span className="hidden xs:inline-block text-[9px] font-bold uppercase tracking-wider px-1 py-0.5 rounded bg-[#fff2eb] text-[#f85606] border border-[#f85606]/20 leading-none">
+                    BD
+                  </span>
+                </div>
+                <p className="hidden sm:block text-[10px] text-slate-500 font-medium truncate max-w-[180px] leading-tight mt-0.5">
+                  {tagline}
+                </p>
+              </div>
             </button>
 
-            {/* Categories dropdown */}
-            <div className="relative">
+            {/* Desktop Inline Search Bar */}
+            <form
+              onSubmit={handleSearchSubmit}
+              className="hidden md:flex flex-1 max-w-xl items-center relative"
+            >
+              <input
+                type="text"
+                value={localSearch}
+                onChange={e => setLocalSearch(e.target.value)}
+                placeholder={`Search in ${storeName}...`}
+                aria-label="Search products"
+                className="w-full h-10 pl-4 pr-24 rounded-xl bg-[#f5f5f5] border border-slate-200 text-sm text-slate-900 placeholder-slate-400 focus:bg-white focus:border-[#f85606] focus:outline-none focus:ring-2 focus:ring-[#f85606]/15 transition-all"
+              />
+              {localSearch && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLocalSearch('');
+                    setGlobalSearchQuery('');
+                  }}
+                  aria-label="Clear search"
+                  className="absolute right-16 p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
               <button
-                onClick={() => setCategoryDropdownOpen(!categoryDropdownOpen)}
-                onBlur={() => setTimeout(() => setCategoryDropdownOpen(false), 200)}
-                className="flex items-center gap-1 hover:text-cyan-400 transition-colors"
+                type="submit"
+                aria-label="Search"
+                className="absolute right-1 top-1 bottom-1 px-4 rounded-lg bg-[#f85606] hover:bg-[#e04b00] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
               >
-                <span>Categories</span>
-                <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                <Search className="w-4 h-4" />
+              </button>
+            </form>
+
+            {/* Action Icons */}
+            <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+              {/* Track Order (Desktop) */}
+              <button
+                type="button"
+                onClick={onOpenTrackOrder}
+                className="hidden lg:inline-flex items-center gap-1.5 h-10 px-3 rounded-xl text-xs font-semibold text-slate-700 hover:text-[#f85606] hover:bg-[#fff2eb] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Truck className="w-4 h-4 text-[#059669]" />
+                <span>Track Order</span>
               </button>
 
-              {categoryDropdownOpen && (
-                <div className="absolute left-0 mt-2 w-64 bg-slate-900 border border-slate-800 rounded-xl shadow-2xl p-2 z-50 animate-in fade-in zoom-in-95 max-h-80 overflow-y-auto">
-                  {categories.filter(c => c.isEnabled).map(cat => (
-                    <button
-                      key={cat.id}
-                      onClick={() => {
-                        setSelectedCategory(cat.name);
-                        handleNavClick('shop');
-                        setCategoryDropdownOpen(false);
-                      }}
-                      className="w-full text-left px-3 py-2 text-xs text-slate-300 hover:text-cyan-400 hover:bg-slate-800/60 rounded-lg transition-colors flex items-center justify-between"
-                    >
-                      <span className="truncate">{cat.name}</span>
-                      <Tag className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <button
-              onClick={() => handleNavClick('about')}
-              className={`hover:text-cyan-400 transition-colors ${
-                activeView === 'about' ? 'text-cyan-400 font-semibold' : ''
-              }`}
-            >
-              About
-            </button>
-            <button
-              onClick={() => handleNavClick('contact')}
-              className={`hover:text-cyan-400 transition-colors ${
-                activeView === 'contact' ? 'text-cyan-400 font-semibold' : ''
-              }`}
-            >
-              Contact
-            </button>
-            <button
-              onClick={onOpenTrackOrder}
-              className="flex items-center gap-1.5 text-slate-400 hover:text-emerald-400 transition-colors"
-            >
-              <Truck className="w-4 h-4 text-emerald-400" />
-              <span>Track Order</span>
-            </button>
-          </nav>
-
-          {/* Action CTAs */}
-          <div className="flex items-center gap-2 sm:gap-3">
-            {/* Direct WhatsApp Call */}
-            <a
-              href={waUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hidden sm:inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-xs font-semibold transition-all hover:scale-102"
-              title="Chat on WhatsApp"
-            >
-              <MessageCircle className="w-4 h-4 fill-emerald-400/20" />
-              <span className="hidden xl:inline">WhatsApp:</span>
-              <span className="font-mono">{whatsappNumber}</span>
-            </a>
-
-            {/* Direct Call Button */}
-            <a
-              href={`tel:${settings.contact.phone || '01761861680'}`}
-              className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800 text-xs font-medium transition-colors"
-            >
-              <Phone className="w-3.5 h-3.5 text-cyan-400" />
-              <span>Call Us</span>
-            </a>
-
-            {/* Cart Button */}
-            <button
-              onClick={onOpenCart}
-              className="relative p-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-800 transition-all hover:border-cyan-500/40"
-              aria-label="Shopping Cart"
-            >
-              <ShoppingCart className="w-5 h-5" />
-              {cartCount > 0 && (
-                <span className="absolute -top-1.5 -right-1.5 bg-gradient-to-r from-cyan-500 to-blue-500 text-white font-bold text-[10px] w-5 h-5 rounded-full flex items-center justify-center shadow-lg shadow-cyan-500/40 animate-pulse">
-                  {cartCount}
-                </span>
-              )}
-            </button>
-
-            {/* Admin Access Button */}
-            <button
-              onClick={() => {
-                if (isAdminAuthenticated) {
-                  handleNavClick('admin');
-                } else {
-                  onOpenAdminLogin();
-                }
-              }}
-              className={`p-2.5 rounded-xl border transition-all text-xs flex items-center gap-1.5 ${
-                activeView === 'admin'
-                  ? 'bg-cyan-500/20 border-cyan-500 text-cyan-300'
-                  : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-cyan-400 hover:border-slate-700'
-              }`}
-              title="Admin Dashboard"
-            >
-              <Lock className="w-4 h-4" />
-              <span className="hidden sm:inline font-mono font-medium">
-                {isAdminAuthenticated ? 'Admin' : 'Admin'}
-              </span>
-            </button>
-
-            {/* Mobile Menu Button */}
-            <button
-              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              className="lg:hidden p-2.5 rounded-xl bg-slate-900 text-slate-300 border border-slate-800"
-              aria-label="Toggle navigation menu"
-            >
-              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-            </button>
-          </div>
-        </div>
-
-        {/* Mobile Dropdown Menu */}
-        {mobileMenuOpen && (
-          <div className="lg:hidden py-4 border-t border-slate-800 space-y-3 animate-in fade-in slide-in-from-top-4">
-            <div className="grid grid-cols-2 gap-2 pb-2">
+              {/* Wishlist */}
               <button
+                type="button"
+                onClick={() => handleNavClick('wishlist')}
+                aria-label="Wishlist"
+                className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
+                  activeView === 'wishlist'
+                    ? 'bg-[#fff2eb] text-[#f85606]'
+                    : 'text-slate-700 hover:bg-slate-100 hover:text-[#f85606]'
+                }`}
+              >
+                <Heart className="w-5 h-5" />
+                {wishlistIds.length > 0 && (
+                  <span className="absolute top-1 right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#f85606] text-white text-[10px] font-bold flex items-center justify-center leading-none tabular-nums">
+                    {wishlistIds.length}
+                  </span>
+                )}
+              </button>
+
+              {/* Cart */}
+              <button
+                type="button"
+                onClick={onOpenCart}
+                aria-label="Shopping Cart"
+                className="relative h-10 px-2.5 sm:px-3 rounded-xl flex items-center gap-1.5 text-slate-800 hover:bg-[#fff2eb] hover:text-[#f85606] transition-colors shrink-0 cursor-pointer"
+              >
+                <ShoppingCart className="w-5 h-5" />
+                <span className="hidden xl:inline text-xs font-semibold whitespace-nowrap">Cart</span>
+                {cartCount > 0 && (
+                  <span className="absolute top-1 left-6 sm:static sm:min-w-[20px] min-w-[16px] h-4 sm:h-5 px-1 rounded-full bg-[#f85606] text-white text-[10px] sm:text-[11px] font-bold flex items-center justify-center leading-none tabular-nums">
+                    {cartCount}
+                  </span>
+                )}
+              </button>
+
+              {/* Admin */}
+              <button
+                type="button"
+                onClick={() => {
+                  if (isAdminAuthenticated) {
+                    setActiveView('admin');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  } else {
+                    onOpenAdminLogin();
+                  }
+                }}
+                aria-label="Admin Portal"
+                className={`h-10 px-2.5 sm:px-3 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-colors shrink-0 whitespace-nowrap cursor-pointer ${
+                  isAdminAuthenticated
+                    ? 'bg-[#fff2eb] border-[#f85606]/30 text-[#f85606]'
+                    : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-slate-50'
+                }`}
+              >
+                <Lock className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Admin</span>
+              </button>
+
+              {/* Mobile Hamburger */}
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+                aria-label="Toggle navigation menu"
+                className="md:hidden w-10 h-10 rounded-xl flex items-center justify-center text-slate-700 hover:bg-slate-100 shrink-0 cursor-pointer"
+              >
+                {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+              </button>
+            </div>
+          </div>
+
+          {/* Mobile Search Bar */}
+          <form onSubmit={handleSearchSubmit} className="md:hidden pb-2.5 flex items-center relative">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
+            <input
+              type="text"
+              value={localSearch}
+              onChange={e => setLocalSearch(e.target.value)}
+              placeholder={`Search products in ${storeName}...`}
+              aria-label="Search products mobile"
+              className="w-full h-10 pl-9 pr-20 rounded-xl bg-[#f5f5f5] border border-slate-200 text-sm text-slate-900 placeholder-slate-400 focus:bg-white focus:border-[#f85606] focus:outline-none"
+            />
+            <button
+              type="submit"
+              className="absolute right-1 top-1 h-8 px-3 rounded-lg bg-[#f85606] text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+            >
+              Search
+            </button>
+          </form>
+
+          {/* Secondary Desktop Navigation Row */}
+          <nav className="hidden md:flex items-center justify-between h-10 border-t border-slate-100 text-xs font-semibold text-slate-600">
+            <div className="flex items-center gap-6">
+              <div className="relative" ref={dropdownRef}>
+                <button
+                  type="button"
+                  onClick={() => setCategoryDropdownOpen(v => !v)}
+                  className="flex items-center gap-1.5 text-slate-800 hover:text-[#f85606] transition-colors py-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <LayoutGrid className="w-3.5 h-3.5 text-[#f85606]" />
+                  <span>Categories</span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
+                      categoryDropdownOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+                {categoryDropdownOpen && (
+                  <div className="absolute left-0 top-full mt-1 w-64 bg-white border border-slate-200 rounded-2xl shadow-xl p-2 z-50 max-h-80 overflow-y-auto">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedCategory('ALL');
+                        handleNavClick('shop');
+                      }}
+                      className="w-full text-left px-3 py-2 text-xs font-bold text-[#f85606] hover:bg-[#fff2eb] rounded-xl flex items-center justify-between cursor-pointer"
+                    >
+                      <span>All Categories</span>
+                      <Tag className="w-3.5 h-3.5" />
+                    </button>
+                    {enabledCategories.map(cat => (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedCategory(cat.name);
+                          handleNavClick('shop');
+                        }}
+                        className="w-full text-left px-3 py-2 text-xs text-slate-700 hover:text-[#f85606] hover:bg-[#fff2eb] rounded-xl transition-colors flex items-center gap-2.5 cursor-pointer"
+                      >
+                        {cat.image ? (
+                          <img
+                            src={cat.image}
+                            alt=""
+                            referrerPolicy="no-referrer"
+                            className="w-6 h-6 rounded-md object-cover bg-slate-100 shrink-0"
+                            onError={e => {
+                              (e.target as HTMLImageElement).style.display = 'none';
+                            }}
+                          />
+                        ) : (
+                          <div className="w-6 h-6 rounded-md bg-slate-100 flex items-center justify-center text-slate-400 shrink-0">
+                            <Tag className="w-3 h-3" />
+                          </div>
+                        )}
+                        <span className="truncate">{cat.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
                 onClick={() => handleNavClick('home')}
-                className={`px-3 py-2 text-left rounded-lg text-sm ${
-                  activeView === 'home' ? 'bg-cyan-950 text-cyan-400 font-bold' : 'text-slate-300 bg-slate-900'
+                className={`transition-colors whitespace-nowrap cursor-pointer ${
+                  activeView === 'home' ? 'text-[#f85606]' : 'hover:text-[#f85606]'
                 }`}
               >
                 Home
               </button>
               <button
-                onClick={() => handleNavClick('shop')}
-                className={`px-3 py-2 text-left rounded-lg text-sm ${
-                  activeView === 'shop' ? 'bg-cyan-950 text-cyan-400 font-bold' : 'text-slate-300 bg-slate-900'
+                type="button"
+                onClick={() => {
+                  setSelectedCategory('ALL');
+                  handleNavClick('shop');
+                }}
+                className={`transition-colors whitespace-nowrap cursor-pointer ${
+                  activeView === 'shop' ? 'text-[#f85606]' : 'hover:text-[#f85606]'
                 }`}
               >
-                All Products
+                Products
               </button>
               <button
+                type="button"
                 onClick={() => handleNavClick('about')}
-                className={`px-3 py-2 text-left rounded-lg text-sm ${
-                  activeView === 'about' ? 'bg-cyan-950 text-cyan-400 font-bold' : 'text-slate-300 bg-slate-900'
+                className={`transition-colors whitespace-nowrap cursor-pointer ${
+                  activeView === 'about' ? 'text-[#f85606]' : 'hover:text-[#f85606]'
                 }`}
               >
-                About Us
+                About
               </button>
               <button
+                type="button"
                 onClick={() => handleNavClick('contact')}
-                className={`px-3 py-2 text-left rounded-lg text-sm ${
-                  activeView === 'contact' ? 'bg-cyan-950 text-cyan-400 font-bold' : 'text-slate-300 bg-slate-900'
+                className={`transition-colors whitespace-nowrap cursor-pointer ${
+                  activeView === 'contact' ? 'text-[#f85606]' : 'hover:text-[#f85606]'
                 }`}
               >
                 Contact
               </button>
             </div>
 
-            <div className="pt-2 border-t border-slate-800 flex flex-col gap-2">
+            <div className="flex items-center gap-4 text-[11px] font-medium text-slate-500">
+              <a
+                href={waUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-[#059669] hover:underline whitespace-nowrap"
+              >
+                <MessageCircle className="w-3.5 h-3.5" />
+                <span>WhatsApp Support</span>
+              </a>
+              <a
+                href={`tel:${phone}`}
+                className="inline-flex items-center gap-1 hover:text-slate-800 whitespace-nowrap font-mono"
+              >
+                <Phone className="w-3.5 h-3.5 text-[#f85606]" />
+                <span>{phone}</span>
+              </a>
+            </div>
+          </nav>
+        </div>
+
+        {/* Mobile Drawer Menu */}
+        {mobileMenuOpen && (
+          <div className="md:hidden bg-white border-t border-slate-200 px-3 py-4 space-y-3 shadow-lg">
+            <div className="grid grid-cols-2 gap-2">
               <button
+                type="button"
+                onClick={() => handleNavClick('home')}
+                className={`h-11 px-3 rounded-xl text-left text-sm font-semibold ${
+                  activeView === 'home'
+                    ? 'bg-[#fff2eb] text-[#f85606]'
+                    : 'bg-[#f5f5f5] text-slate-700'
+                }`}
+              >
+                Home
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedCategory('ALL');
+                  handleNavClick('shop');
+                }}
+                className={`h-11 px-3 rounded-xl text-left text-sm font-semibold ${
+                  activeView === 'shop'
+                    ? 'bg-[#fff2eb] text-[#f85606]'
+                    : 'bg-[#f5f5f5] text-slate-700'
+                }`}
+              >
+                All Products
+              </button>
+              <button
+                type="button"
+                onClick={() => handleNavClick('about')}
+                className={`h-11 px-3 rounded-xl text-left text-sm font-semibold ${
+                  activeView === 'about'
+                    ? 'bg-[#fff2eb] text-[#f85606]'
+                    : 'bg-[#f5f5f5] text-slate-700'
+                }`}
+              >
+                About Us
+              </button>
+              <button
+                type="button"
+                onClick={() => handleNavClick('contact')}
+                className={`h-11 px-3 rounded-xl text-left text-sm font-semibold ${
+                  activeView === 'contact'
+                    ? 'bg-[#fff2eb] text-[#f85606]'
+                    : 'bg-[#f5f5f5] text-slate-700'
+                }`}
+              >
+                Contact
+              </button>
+            </div>
+
+            {enabledCategories.length > 0 && (
+              <div className="pt-2 border-t border-slate-100">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+                  Shop by Category
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {enabledCategories.map(cat => (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedCategory(cat.name);
+                        handleNavClick('shop');
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-[#f5f5f5] text-slate-700 text-xs font-medium hover:bg-[#fff2eb] hover:text-[#f85606]"
+                    >
+                      {cat.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="pt-2 border-t border-slate-100 space-y-2">
+              <button
+                type="button"
                 onClick={() => {
                   setMobileMenuOpen(false);
                   onOpenTrackOrder();
                 }}
-                className="flex items-center justify-between w-full px-4 py-2.5 bg-slate-900 rounded-lg text-sm text-emerald-400 border border-emerald-500/20"
+                className="w-full h-11 px-4 rounded-xl bg-emerald-50 border border-emerald-200 text-[#059669] text-sm font-semibold flex items-center justify-between"
               >
                 <span className="flex items-center gap-2">
                   <Truck className="w-4 h-4" /> Track My Order
                 </span>
-                <span className="text-xs text-slate-400">Order ID / Phone</span>
+                <span className="text-xs opacity-75">Order ID / Phone</span>
               </button>
 
               <a
                 href={waUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex items-center justify-center gap-2 w-full py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-sm font-semibold shadow-lg shadow-emerald-600/30"
+                className="w-full h-11 rounded-xl bg-[#059669] text-white text-sm font-semibold flex items-center justify-center gap-2"
               >
-                <MessageCircle className="w-4 h-4" /> Chat on WhatsApp ({whatsappNumber})
-              </a>
-
-              <a
-                href={`tel:${settings.contact.phone || '01761861680'}`}
-                className="flex items-center justify-center gap-2 w-full py-2.5 bg-slate-900 text-cyan-400 border border-cyan-800 rounded-lg text-sm font-semibold"
-              >
-                <Phone className="w-4 h-4" /> Hotline: {settings.contact.phone || '01761861680'}
+                <MessageCircle className="w-4 h-4" /> WhatsApp ({whatsappNumber})
               </a>
             </div>
           </div>
         )}
-      </div>
-    </header>
+      </header>
+
+      {/* Fixed Mobile Bottom Navigation Bar (hidden on Product Details & Admin views) */}
+      {activeView !== 'product' && activeView !== 'admin' && (
+        <nav
+          aria-label="Mobile navigation"
+          className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-white border-t border-slate-200 shadow-[0_-2px_10px_rgba(15,23,42,0.06)] h-16 px-1"
+        >
+          <div className="grid grid-cols-5 h-full">
+            <button
+              type="button"
+              onClick={() => handleNavClick('home')}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold cursor-pointer ${
+                activeView === 'home' ? 'text-[#f85606]' : 'text-slate-500'
+              }`}
+            >
+              <Home className="w-5 h-5" />
+              <span>Home</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedCategory('ALL');
+                handleNavClick('shop');
+              }}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold cursor-pointer ${
+                activeView === 'shop' ? 'text-[#f85606]' : 'text-slate-500'
+              }`}
+            >
+              <LayoutGrid className="w-5 h-5" />
+              <span>Products</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleNavClick('wishlist')}
+              className={`relative flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold cursor-pointer ${
+                activeView === 'wishlist' ? 'text-[#f85606]' : 'text-slate-500'
+              }`}
+            >
+              <Heart className="w-5 h-5" />
+              {wishlistIds.length > 0 && (
+                <span className="absolute top-2 right-1/2 translate-x-4 min-w-[15px] h-[15px] px-1 rounded-full bg-[#f85606] text-white text-[9px] font-bold flex items-center justify-center leading-none tabular-nums">
+                  {wishlistIds.length}
+                </span>
+              )}
+              <span>Wishlist</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenCart}
+              className="relative flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold text-slate-500 cursor-pointer"
+            >
+              <ShoppingCart className="w-5 h-5" />
+              {cartCount > 0 && (
+                <span className="absolute top-2 right-1/2 translate-x-4 min-w-[15px] h-[15px] px-1 rounded-full bg-[#f85606] text-white text-[9px] font-bold flex items-center justify-center leading-none tabular-nums">
+                  {cartCount}
+                </span>
+              )}
+              <span>Cart</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (isAdminAuthenticated) {
+                  setActiveView('admin');
+                } else {
+                  onOpenTrackOrder();
+                }
+              }}
+              className="flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold text-slate-500 cursor-pointer"
+            >
+              <User className="w-5 h-5" />
+              <span>{isAdminAuthenticated ? 'Admin' : 'Track'}</span>
+            </button>
+          </div>
+        </nav>
+      )}
+    </>
   );
 };

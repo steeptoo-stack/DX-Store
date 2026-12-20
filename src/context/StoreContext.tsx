@@ -21,6 +21,7 @@ import {
   supabase,
   isSupabaseConfigured,
   SUPABASE_STORAGE_BUCKET,
+  SUPABASE_PAYMENT_BUCKET,
 } from '../lib/supabase';
 
 interface AdminUser {
@@ -36,12 +37,15 @@ interface StoreContextType {
   orders: Order[];
   customers: Customer[];
   cart: CartItem[];
+  wishlistIds: string[];
+  isLoadingStorefront: boolean;
   isAdminAuthenticated: boolean;
   adminUser: AdminUser | null;
   adminToken: string | null;
   activeView: string;
   selectedCategory: string;
   selectedProductId: string | null;
+  globalSearchQuery: string;
   trackingOrderId: string | null;
   notification: { message: string; type: 'success' | 'error' | 'info' } | null;
 
@@ -49,8 +53,14 @@ interface StoreContextType {
   setActiveView: (view: string) => void;
   setSelectedCategory: (category: string) => void;
   setSelectedProductId: (id: string | null) => void;
+  openProductDetail: (product: Product) => void;
+  setGlobalSearchQuery: (q: string) => void;
   setTrackingOrderId: (id: string | null) => void;
   showNotification: (message: string, type?: 'success' | 'error' | 'info') => void;
+
+  // Wishlist Actions
+  toggleWishlist: (productId: string) => void;
+  isWishlisted: (productId: string) => boolean;
 
   // Cart Actions
   addToCart: (product: Product, quantity?: number) => void;
@@ -62,6 +72,8 @@ interface StoreContextType {
   cartCount: number;
 
   // Checkout & Order Actions
+  uploadPaymentScreenshot: (file: File) => Promise<{ url: string }>;
+  getPaymentScreenshotUrl: (storedPath?: string) => Promise<string | null>;
   placeOrder: (orderData: {
     customerName: string;
     phone: string;
@@ -73,6 +85,7 @@ interface StoreContextType {
     paymentMethod: PaymentMethod;
     paymentPhoneNumber?: string;
     transactionId?: string;
+    paymentScreenshotUrl?: string;
   }) => Promise<Order>;
   trackOrderByQuery: (query: string) => Promise<Order | null>;
 
@@ -85,6 +98,7 @@ interface StoreContextType {
     confirmNewPassword: string
   ) => Promise<{ success: boolean; error?: string }>;
   uploadProductImage: (file: File) => Promise<{ url: string }>;
+  uploadCategoryImage: (file: File) => Promise<{ url: string }>;
   updateSettings: (newSettings: Partial<StoreSettings>) => Promise<void>;
 
   // Products
@@ -109,6 +123,7 @@ interface StoreContextType {
 const StoreContext = createContext<StoreContextType | undefined>(undefined);
 
 const LOCAL_STORAGE_KEY = 'dx_security_store_state_v1';
+const WISHLIST_STORAGE_KEY = 'dx_store_wishlist_v1';
 const TOKEN_KEY = 'dx_admin_token';
 
 const slugify = (text: string) =>
@@ -119,12 +134,34 @@ const slugify = (text: string) =>
     .replace(/\s+/g, '-')
     .replace(/-+/g, '-');
 
+const isMissingColumnError = (error: any): boolean => {
+  const code = String(error?.code || '');
+  const msg = String(error?.message || '').toLowerCase();
+  return (
+    code === 'PGRST204' ||
+    code === '42703' ||
+    msg.includes('could not find the') ||
+    msg.includes('column') && msg.includes('does not exist')
+  );
+};
+
 const mergeStoreSettings = (remote?: Partial<StoreSettings> | null): StoreSettings => {
   if (!remote || typeof remote !== 'object') return initialStoreSettings;
+  const mergedPayment = { ...initialStoreSettings.payment, ...(remote.payment || {}) };
+  // Upgrade untouched legacy placeholder to configured default Nagad number only if absent/legacy
+  if (!mergedPayment.nagadNumber) {
+    mergedPayment.nagadNumber = initialStoreSettings.payment.nagadNumber;
+  }
+  if (!mergedPayment.rocketNumber) {
+    mergedPayment.rocketNumber = initialStoreSettings.payment.rocketNumber;
+  }
+  if (!mergedPayment.upayNumber) {
+    mergedPayment.upayNumber = initialStoreSettings.payment.upayNumber;
+  }
   return {
     store: { ...initialStoreSettings.store, ...(remote.store || {}) },
     contact: { ...initialStoreSettings.contact, ...(remote.contact || {}) },
-    payment: { ...initialStoreSettings.payment, ...(remote.payment || {}) },
+    payment: mergedPayment,
     delivery: { ...initialStoreSettings.delivery, ...(remote.delivery || {}) },
     homepage: { ...initialStoreSettings.homepage, ...(remote.homepage || {}) },
     website: { ...initialStoreSettings.website, ...(remote.website || {}) },
@@ -182,83 +219,136 @@ const mapRowToProduct = (row: any): Product => ({
   specifications: Array.isArray(row.specifications) ? row.specifications : [],
   features: Array.isArray(row.features) ? row.features : [],
   warranty: row.warranty || '',
+  rating:
+    row.rating !== null && row.rating !== undefined && !Number.isNaN(Number(row.rating))
+      ? Number(row.rating)
+      : null,
+  soldCount:
+    row.sold_count !== null && row.sold_count !== undefined && !Number.isNaN(Number(row.sold_count))
+      ? Number(row.sold_count)
+      : null,
+  promoBadge: typeof row.promo_badge === 'string' && row.promo_badge.trim() ? row.promo_badge.trim() : undefined,
   createdAt: row.created_at || undefined,
 });
 
-const mapProductToRow = (product: Product) => ({
-  id: product.id,
-  name: product.name,
-  slug: product.slug,
-  category: product.category,
-  brand: product.brand?.trim() || null,
-  price: Number(product.price) || 0,
-  discount_price:
-    product.discountPrice !== null &&
-    product.discountPrice !== undefined &&
-    Number(product.discountPrice) > 0
-      ? Number(product.discountPrice)
-      : null,
-  stock: Math.max(0, Math.floor(Number(product.stock) || 0)),
-  sku: product.sku || '',
-  images: Array.isArray(product.images) ? product.images : [],
-  main_image: product.mainImage || (Array.isArray(product.images) && product.images[0]) || '',
-  status: product.status || 'active',
-  is_featured: Boolean(product.isFeatured),
-  is_new_arrival: Boolean(product.isNewArrival),
-  is_visible: product.isVisible ?? true,
-  short_description: product.shortDescription || '',
-  description: product.description || '',
-  specifications: Array.isArray(product.specifications) ? product.specifications : [],
-  features: Array.isArray(product.features) ? product.features : [],
-  warranty: product.warranty || '',
-  created_at: product.createdAt || new Date().toISOString(),
-});
+const mapProductToRow = (product: Product, includeExtended = true): Record<string, any> => {
+  const base: Record<string, any> = {
+    id: product.id,
+    name: product.name,
+    slug: product.slug,
+    category: product.category,
+    brand: product.brand?.trim() || null,
+    price: Number(product.price) || 0,
+    discount_price:
+      product.discountPrice !== null &&
+      product.discountPrice !== undefined &&
+      Number(product.discountPrice) > 0
+        ? Number(product.discountPrice)
+        : null,
+    stock: Math.max(0, Math.floor(Number(product.stock) || 0)),
+    sku: product.sku || '',
+    images: Array.isArray(product.images) ? product.images : [],
+    main_image: product.mainImage || (Array.isArray(product.images) && product.images[0]) || '',
+    status: product.status || 'active',
+    is_featured: Boolean(product.isFeatured),
+    is_new_arrival: Boolean(product.isNewArrival),
+    is_visible: product.isVisible ?? true,
+    short_description: product.shortDescription || '',
+    description: product.description || '',
+    specifications: Array.isArray(product.specifications) ? product.specifications : [],
+    features: Array.isArray(product.features) ? product.features : [],
+    warranty: product.warranty || '',
+    created_at: product.createdAt || new Date().toISOString(),
+  };
 
-const mapRowToOrder = (row: any): Order => ({
-  id: String(row.id),
-  customerName: row.customer_name || '',
-  phone: row.phone || '',
-  email: row.email || '',
-  address: row.address || '',
-  district: row.district || '',
-  thana: row.thana || '',
-  notes: row.notes || undefined,
-  items: Array.isArray(row.items) ? row.items : [],
-  subtotal: Number(row.subtotal) || 0,
-  deliveryCharge: Number(row.delivery_charge) || 0,
-  total: Number(row.total) || 0,
-  paymentMethod: row.payment_method || 'cod',
-  paymentStatus: row.payment_status || 'Pending',
-  paymentPhoneNumber: row.payment_phone_number || undefined,
-  transactionId: row.transaction_id || undefined,
-  orderStatus: row.order_status || 'Pending',
-  createdAt: row.created_at || new Date().toISOString(),
-  updatedAt: row.updated_at || new Date().toISOString(),
-  timeline: Array.isArray(row.timeline) ? row.timeline : [],
-});
+  if (includeExtended) {
+    base.rating =
+      product.rating !== null && product.rating !== undefined && !Number.isNaN(Number(product.rating))
+        ? Math.min(5, Math.max(0, Number(product.rating)))
+        : null;
+    base.sold_count =
+      product.soldCount !== null && product.soldCount !== undefined && !Number.isNaN(Number(product.soldCount))
+        ? Math.max(0, Math.floor(Number(product.soldCount)))
+        : 0;
+    base.promo_badge = product.promoBadge?.trim() || '';
+  }
 
-const mapOrderToRow = (order: Order) => ({
-  id: order.id,
-  customer_name: order.customerName,
-  phone: order.phone,
-  email: order.email || '',
-  address: order.address,
-  district: order.district,
-  thana: order.thana || '',
-  notes: order.notes || null,
-  items: order.items,
-  subtotal: order.subtotal,
-  delivery_charge: order.deliveryCharge,
-  total: order.total,
-  payment_method: order.paymentMethod,
-  payment_status: order.paymentStatus,
-  payment_phone_number: order.paymentPhoneNumber || null,
-  transaction_id: order.transactionId || null,
-  order_status: order.orderStatus,
-  timeline: order.timeline,
-  created_at: order.createdAt,
-  updated_at: order.updatedAt,
-});
+  return base;
+};
+
+const mapRowToOrder = (row: any): Order => {
+  const total = Number(row.total) || 0;
+  const deliveryCharge = Number(row.delivery_charge) || 0;
+  const advanceAmount =
+    row.advance_amount !== null && row.advance_amount !== undefined
+      ? Number(row.advance_amount)
+      : row.payment_method === 'cod'
+      ? 0
+      : deliveryCharge;
+  const remainingCodAmount =
+    row.remaining_cod_amount !== null && row.remaining_cod_amount !== undefined
+      ? Number(row.remaining_cod_amount)
+      : Math.max(0, total - advanceAmount);
+
+  return {
+    id: String(row.id),
+    customerName: row.customer_name || '',
+    phone: row.phone || '',
+    email: row.email || '',
+    address: row.address || '',
+    district: row.district || '',
+    thana: row.thana || '',
+    notes: row.notes || undefined,
+    items: Array.isArray(row.items) ? row.items : [],
+    subtotal: Number(row.subtotal) || 0,
+    deliveryCharge,
+    total,
+    advanceAmount,
+    remainingCodAmount,
+    paymentMethod: row.payment_method || 'cod',
+    paymentStatus: row.payment_status || 'Pending',
+    paymentPhoneNumber: row.payment_phone_number || undefined,
+    transactionId: row.transaction_id || undefined,
+    paymentScreenshotUrl: row.payment_screenshot_url || undefined,
+    orderStatus: row.order_status || 'Pending',
+    createdAt: row.created_at || new Date().toISOString(),
+    updatedAt: row.updated_at || new Date().toISOString(),
+    timeline: Array.isArray(row.timeline) ? row.timeline : [],
+  };
+};
+
+const mapOrderToRow = (order: Order, includeExtended = true): Record<string, any> => {
+  const base: Record<string, any> = {
+    id: order.id,
+    customer_name: order.customerName,
+    phone: order.phone,
+    email: order.email || '',
+    address: order.address,
+    district: order.district,
+    thana: order.thana || '',
+    notes: order.notes || null,
+    items: order.items,
+    subtotal: order.subtotal,
+    delivery_charge: order.deliveryCharge,
+    total: order.total,
+    payment_method: order.paymentMethod,
+    payment_status: order.paymentStatus,
+    payment_phone_number: order.paymentPhoneNumber || null,
+    transaction_id: order.transactionId || null,
+    order_status: order.orderStatus,
+    timeline: order.timeline,
+    created_at: order.createdAt,
+    updated_at: order.updatedAt,
+  };
+
+  if (includeExtended) {
+    base.advance_amount = order.advanceAmount ?? 0;
+    base.remaining_cod_amount = order.remainingCodAmount ?? order.total;
+    base.payment_screenshot_url = order.paymentScreenshotUrl || null;
+  }
+
+  return base;
+};
 
 const deriveCustomersFromOrders = (ordersList: Order[]): Customer[] => {
   const byPhone = new Map<string, Customer>();
@@ -290,8 +380,6 @@ const deriveCustomersFromOrders = (ordersList: Order[]): Customer[] => {
 };
 
 export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  // When Supabase is configured, do not load stale localStorage products/categories.
-  // They load directly from Supabase on every device.
   const [settings, setSettings] = useState<StoreSettings>(() => {
     if (isSupabaseConfigured) return initialStoreSettings;
     try {
@@ -351,6 +439,18 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   });
 
+  const [wishlistIds, setWishlistIds] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem(WISHLIST_STORAGE_KEY);
+      const parsed = saved ? JSON.parse(saved) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [isLoadingStorefront, setIsLoadingStorefront] = useState<boolean>(isSupabaseConfigured);
+
   const [adminToken, setAdminToken] = useState<string | null>(() => {
     if (isSupabaseConfigured) return null;
     try {
@@ -361,18 +461,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   });
 
   const [adminUser, setAdminUser] = useState<AdminUser | null>(null);
-  const [isAdminAuthenticated, setIsAdminAuthenticated] = useState<boolean>(() => {
-    if (isSupabaseConfigured) return false;
-    try {
-      return Boolean(sessionStorage.getItem(TOKEN_KEY) || localStorage.getItem(TOKEN_KEY));
-    } catch {
-      return false;
-    }
-  });
+  const [isAdminAuthenticated, setIsAdminAuthenticated] = useState<boolean>(false);
 
   const [activeView, setActiveView] = useState<string>('home');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
+  const [globalSearchQuery, setGlobalSearchQuery] = useState<string>('');
   const [trackingOrderId, setTrackingOrderId] = useState<string | null>(null);
   const [notification, setNotification] = useState<{
     message: string;
@@ -383,16 +477,62 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     (message: string, type: 'success' | 'error' | 'info' = 'success') => {
       setNotification({ message, type });
       setTimeout(() => {
-        setNotification(null);
+        setNotification(prev => (prev?.message === message ? null : prev));
       }, 4000);
     },
     []
   );
 
-  // Load storefront data (products, categories, store_settings) from Supabase
+  const getFallbackAuthHeaders = useCallback((): Record<string, string> => {
+    const token = adminToken || sessionStorage.getItem(TOKEN_KEY) || '';
+    return {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    };
+  }, [adminToken]);
+
+  const openProductDetail = useCallback((product: Product) => {
+    setSelectedProductId(product.id);
+    setActiveView('product');
+    try {
+      const target = `#/product/${encodeURIComponent(product.slug || product.id)}`;
+      if (window.location.hash !== target) {
+        window.history.pushState(null, '', target);
+      }
+    } catch {}
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  // Hash navigation support (back/forward buttons)
+  useEffect(() => {
+    const syncFromHash = () => {
+      const hash = window.location.hash || '';
+      if (hash.startsWith('#/product/')) {
+        const key = decodeURIComponent(hash.replace('#/product/', ''));
+        const match = products.find(p => p.slug === key || p.id === key);
+        if (match) {
+          setSelectedProductId(match.id);
+          setActiveView('product');
+        }
+      } else if (hash === '#/products') {
+        setActiveView('shop');
+      } else if (hash === '#/wishlist') {
+        setActiveView('wishlist');
+      } else if (hash === '#/about') {
+        setActiveView('about');
+      } else if (hash === '#/contact') {
+        setActiveView('contact');
+      } else if (hash === '#/' || hash === '') {
+        setActiveView(prev => (prev === 'admin' ? prev : 'home'));
+      }
+    };
+    window.addEventListener('hashchange', syncFromHash);
+    return () => window.removeEventListener('hashchange', syncFromHash);
+  }, [products]);
+
   const loadSupabaseStorefront = useCallback(async () => {
     if (!isSupabaseConfigured || !supabase) return;
-
+    setIsLoadingStorefront(true);
     try {
       const [settingsRes, categoriesRes, productsRes] = await Promise.all([
         supabase
@@ -434,6 +574,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
     } catch (err) {
       console.error('Failed to load storefront data from Supabase:', err);
+    } finally {
+      setIsLoadingStorefront(false);
     }
   }, [showNotification]);
 
@@ -514,7 +656,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [loadSupabaseStorefront, loadSupabaseAdminOrders]
   );
 
-  // Sync on mount: Supabase when configured, otherwise Express /api fallback
+  // Sync on mount
   useEffect(() => {
     if (isSupabaseConfigured && supabase) {
       loadSupabaseStorefront();
@@ -550,21 +692,19 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       };
     }
 
-    // Legacy local Express backend sync when Supabase is not configured
+    // Express fallback when Supabase env vars are not configured
     const fetchData = async () => {
       try {
         const res = await fetch('/api/data');
         if (res.ok && res.headers.get('content-type')?.includes('application/json')) {
           const data = await res.json();
           if (data.settings) setSettings(mergeStoreSettings(data.settings));
-          if (data.products) setProducts(data.products);
-          if (data.categories) setCategories(data.categories);
-          if (data.orders) setOrders(data.orders);
-          if (data.customers) setCustomers(data.customers);
+          if (Array.isArray(data.products)) setProducts(data.products);
+          if (Array.isArray(data.categories)) setCategories(data.categories);
+          if (Array.isArray(data.orders)) setOrders(data.orders);
+          if (Array.isArray(data.customers)) setCustomers(data.customers);
         }
-      } catch {
-        // Fallback to initial/local data
-      }
+      } catch {}
     };
 
     const verifySession = async () => {
@@ -607,62 +747,72 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (isSupabaseConfigured) return;
     try {
       localStorage.setItem(`${LOCAL_STORAGE_KEY}_settings`, JSON.stringify(settings));
-    } catch (e) {
-      console.error(e);
-    }
+    } catch {}
   }, [settings]);
 
   useEffect(() => {
     if (isSupabaseConfigured) return;
     try {
       localStorage.setItem(`${LOCAL_STORAGE_KEY}_products`, JSON.stringify(products));
-    } catch (e) {
-      console.error(e);
-    }
+    } catch {}
   }, [products]);
 
   useEffect(() => {
     if (isSupabaseConfigured) return;
     try {
       localStorage.setItem(`${LOCAL_STORAGE_KEY}_categories`, JSON.stringify(categories));
-    } catch (e) {
-      console.error(e);
-    }
+    } catch {}
   }, [categories]);
 
   useEffect(() => {
     if (isSupabaseConfigured) return;
     try {
       localStorage.setItem(`${LOCAL_STORAGE_KEY}_orders`, JSON.stringify(orders));
-    } catch (e) {
-      console.error(e);
-    }
+    } catch {}
   }, [orders]);
 
   useEffect(() => {
     if (isSupabaseConfigured) return;
     try {
       localStorage.setItem(`${LOCAL_STORAGE_KEY}_customers`, JSON.stringify(customers));
-    } catch (e) {
-      console.error(e);
-    }
+    } catch {}
   }, [customers]);
 
-  // Shopping cart stays local per device
   useEffect(() => {
     try {
       localStorage.setItem(`${LOCAL_STORAGE_KEY}_cart`, JSON.stringify(cart));
-    } catch (e) {
-      console.error(e);
-    }
+    } catch {}
   }, [cart]);
 
-  // Update dynamic document title from settings
+  useEffect(() => {
+    try {
+      localStorage.setItem(WISHLIST_STORAGE_KEY, JSON.stringify(wishlistIds));
+    } catch {}
+  }, [wishlistIds]);
+
   useEffect(() => {
     if (settings.website?.siteTitle) {
       document.title = settings.website.siteTitle;
     }
   }, [settings.website?.siteTitle]);
+
+  // Wishlist operations
+  const toggleWishlist = useCallback(
+    (productId: string) => {
+      setWishlistIds(prev => {
+        const exists = prev.includes(productId);
+        const next = exists ? prev.filter(id => id !== productId) : [...prev, productId];
+        showNotification(exists ? 'Removed from wishlist' : 'Saved to wishlist', 'info');
+        return next;
+      });
+    },
+    [showNotification]
+  );
+
+  const isWishlisted = useCallback(
+    (productId: string) => wishlistIds.includes(productId),
+    [wishlistIds]
+  );
 
   // Cart operations
   const addToCart = (product: Product, quantity = 1) => {
@@ -671,13 +821,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (existing) {
         return prev.map(item =>
           item.product.id === product.id
-            ? { ...item, quantity: item.quantity + quantity }
+            ? { ...item, quantity: Math.min(product.stock || 999, item.quantity + quantity) }
             : item
         );
       }
       return [...prev, { product, quantity }];
     });
-    showNotification(`Added ${product.name.slice(0, 30)}... to Cart`, 'success');
+    showNotification(`Added ${product.name.slice(0, 32)} to Cart`, 'success');
   };
 
   const removeFromCart = (productId: string) => {
@@ -697,9 +847,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     );
   };
 
-  const clearCart = () => {
-    setCart([]);
-  };
+  const clearCart = () => setCart([]);
 
   const cartSubtotal = cart.reduce((sum, item) => {
     const itemPrice = item.product.discountPrice ?? item.product.price;
@@ -710,7 +858,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const cartTotal = cartSubtotal;
 
   // ====================================================
-  // SECURE ADMIN AUTHENTICATION (SUPABASE AUTH)
+  // ADMIN AUTHENTICATION
   // ====================================================
 
   const loginAdmin = async (
@@ -743,7 +891,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           return { success: false, error: msg };
         }
 
-        showNotification('Signed in to Admin Portal', 'success');
+        showNotification('Signed in to DX STORE Admin Portal', 'success');
         return { success: true };
       } catch (err: any) {
         const msg = err?.message || 'Authentication failed.';
@@ -752,7 +900,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
     }
 
-    // Local Express backend fallback when Supabase env vars are not configured
     try {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
@@ -768,24 +915,16 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         try {
           sessionStorage.setItem(TOKEN_KEY, data.token);
         } catch {}
-        showNotification('Welcome to DX Security Admin Portal', 'success');
+        showNotification('Welcome to DX STORE Admin Portal', 'success');
         return { success: true };
       }
 
-      if (res.status === 401 || res.status === 429) {
-        const data = await res.json().catch(() => ({}));
-        const err = data.error || 'Invalid email or password.';
-        showNotification(err, 'error');
-        return { success: false, error: err };
-      }
-
-      const msg =
-        'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.';
-      showNotification(msg, 'error');
-      return { success: false, error: msg };
+      const data = await res.json().catch(() => ({}));
+      const err = data.error || 'Invalid email or password.';
+      showNotification(err, 'error');
+      return { success: false, error: err };
     } catch {
-      const msg =
-        'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.';
+      const msg = 'Unable to connect to authentication server.';
       showNotification(msg, 'error');
       return { success: false, error: msg };
     }
@@ -813,7 +952,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setAdminToken(null);
     setAdminUser(null);
     setIsAdminAuthenticated(false);
-    setActiveView('admin-login');
+    setActiveView('home');
     showNotification('Logged out from Admin Portal', 'info');
   };
 
@@ -891,10 +1030,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   // ====================================================
-  // PRODUCT IMAGE UPLOAD (SUPABASE STORAGE)
+  // IMAGE UPLOADS (PRODUCTS, CATEGORIES, PAYMENT PROOFS)
   // ====================================================
 
-  const uploadProductImage = async (file: File): Promise<{ url: string }> => {
+  const uploadToPublicBucket = async (file: File, folder: 'products' | 'categories'): Promise<{ url: string }> => {
     const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
     if (!allowedTypes.includes(file.type.toLowerCase())) {
       throw new Error('Please select a JPG, PNG or WEBP image.');
@@ -905,12 +1044,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     if (isSupabaseConfigured && supabase) {
       if (!isAdminAuthenticated) {
-        throw new Error('Please sign in as an admin to upload product images.');
+        throw new Error('Please sign in as an admin to upload images.');
       }
 
       const rawExt = file.name.split('.').pop()?.toLowerCase() || '';
       const ext = ['jpg', 'jpeg', 'png', 'webp'].includes(rawExt) ? rawExt : 'jpg';
-      const uniquePath = `products/${Date.now()}_${Math.random().toString(36).slice(2, 10)}.${ext}`;
+      const uniquePath = `${folder}/${Date.now()}_${Math.random().toString(36).slice(2, 10)}.${ext}`;
 
       const { error: uploadError } = await supabase.storage
         .from(SUPABASE_STORAGE_BUCKET)
@@ -935,7 +1074,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return { url: publicUrlData.publicUrl };
     }
 
-    // Legacy local Express upload fallback
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = async () => {
@@ -969,6 +1107,100 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       reader.readAsDataURL(file);
     });
   };
+
+  const uploadProductImage = (file: File) => uploadToPublicBucket(file, 'products');
+  const uploadCategoryImage = (file: File) => uploadToPublicBucket(file, 'categories');
+
+  const uploadPaymentScreenshot = async (file: File): Promise<{ url: string }> => {
+    const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+    if (!allowedTypes.includes(file.type.toLowerCase())) {
+      throw new Error('Please upload a JPG, JPEG, PNG, or WEBP screenshot.');
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      throw new Error('Screenshot size must be less than 5MB.');
+    }
+
+    if (isSupabaseConfigured && supabase) {
+      const rawExt = file.name.split('.').pop()?.toLowerCase() || '';
+      const ext = ['jpg', 'jpeg', 'png', 'webp'].includes(rawExt) ? rawExt : 'jpg';
+      const uniquePath = `proofs/${Date.now()}_${Math.random().toString(36).slice(2, 10)}.${ext}`;
+
+      const { error: uploadError } = await supabase.storage
+        .from(SUPABASE_PAYMENT_BUCKET)
+        .upload(uniquePath, file, {
+          cacheControl: '3600',
+          upsert: false,
+          contentType: file.type,
+        });
+
+      if (uploadError) {
+        throw new Error(
+          uploadError.message ||
+            'Could not upload payment screenshot. Ensure migration 003_payment_system.sql is run.'
+        );
+      }
+
+      return { url: `sb-private:${uniquePath}` };
+    }
+
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = async () => {
+        try {
+          const res = await fetch('/api/upload-payment-proof', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              fileType: file.type,
+              fileData: reader.result,
+            }),
+          });
+          if (!res.ok) {
+            const data = await res.json().catch(() => ({}));
+            throw new Error(data.error || 'Screenshot upload failed.');
+          }
+          const data = await res.json();
+          resolve({ url: data.url });
+        } catch (err) {
+          reject(err);
+        }
+      };
+      reader.onerror = () => reject(new Error('Failed to read screenshot file.'));
+      reader.readAsDataURL(file);
+    });
+  };
+
+  const getPaymentScreenshotUrl = useCallback(
+    async (storedPath?: string): Promise<string | null> => {
+      if (!storedPath) return null;
+      if (storedPath.startsWith('http://') || storedPath.startsWith('https://') || storedPath.startsWith('data:')) {
+        return storedPath;
+      }
+      if (storedPath.startsWith('sb-private:') && isSupabaseConfigured && supabase) {
+        const objectPath = storedPath.replace('sb-private:', '');
+        const { data, error } = await supabase.storage
+          .from(SUPABASE_PAYMENT_BUCKET)
+          .createSignedUrl(objectPath, 3600);
+        if (error || !data?.signedUrl) {
+          console.error('Failed to sign payment screenshot URL:', error);
+          return null;
+        }
+        return data.signedUrl;
+      }
+      if (storedPath.startsWith('/api/payment-proofs/')) {
+        const token = adminToken || sessionStorage.getItem(TOKEN_KEY);
+        if (!token) return null;
+        const res = await fetch(storedPath, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!res.ok) return null;
+        const blob = await res.blob();
+        return URL.createObjectURL(blob);
+      }
+      return storedPath;
+    },
+    [adminToken]
+  );
 
   // ====================================================
   // STORE SETTINGS
@@ -1004,14 +1236,19 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return;
     }
 
+    const res = await fetch('/api/settings', {
+      method: 'POST',
+      headers: getFallbackAuthHeaders(),
+      body: JSON.stringify(newSettings),
+    }).catch(() => null);
+
+    if (res && !res.ok) {
+      const data = await res.json().catch(() => ({}));
+      showNotification(data.error || 'Failed to save settings.', 'error');
+      return;
+    }
+
     setSettings(merged);
-    try {
-      await fetch('/api/settings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newSettings),
-      });
-    } catch {}
     showNotification('Settings successfully updated!', 'success');
   };
 
@@ -1077,7 +1314,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     try {
       await fetch('/api/categories', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getFallbackAuthHeaders(),
         body: JSON.stringify(newCat),
       });
     } catch {}
@@ -1119,31 +1356,44 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           return;
         }
 
-        const { data, error } = await supabase
+        let res = await supabase
           .from('products')
-          .insert(mapProductToRow(newProduct))
+          .insert(mapProductToRow(newProduct, true))
           .select()
           .single();
 
-        if (error) {
-          showNotification(`Failed to save product: ${error.message}`, 'error');
+        if (res.error && isMissingColumnError(res.error)) {
+          res = await supabase
+            .from('products')
+            .insert(mapProductToRow(newProduct, false))
+            .select()
+            .single();
+        }
+
+        if (res.error) {
+          showNotification(`Failed to save product: ${res.error.message}`, 'error');
           return;
         }
 
-        const saved = mapRowToProduct(data);
+        const saved = mapRowToProduct(res.data);
         setProducts(prev => [saved, ...prev]);
         showNotification(`Product "${saved.name}" saved to Supabase`, 'success');
         return;
       }
 
+      const apiRes = await fetch('/api/products', {
+        method: 'POST',
+        headers: getFallbackAuthHeaders(),
+        body: JSON.stringify(newProduct),
+      }).catch(() => null);
+
+      if (apiRes && !apiRes.ok) {
+        const errData = await apiRes.json().catch(() => ({}));
+        showNotification(errData.error || 'Failed to add product.', 'error');
+        return;
+      }
+
       setProducts(prev => [newProduct, ...prev]);
-      try {
-        await fetch('/api/products', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(newProduct),
-        });
-      } catch {}
       showNotification(`Product "${newProduct.name}" created`, 'success');
     } catch (err: any) {
       showNotification(err?.message || 'Failed to add product', 'error');
@@ -1192,32 +1442,63 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         if (fieldsToSave.features !== undefined) dbPatch.features = fieldsToSave.features;
         if (fieldsToSave.warranty !== undefined) dbPatch.warranty = fieldsToSave.warranty;
 
-        const { data, error } = await supabase
+        const extendedPatch: Record<string, any> = { ...dbPatch };
+        if (fieldsToSave.rating !== undefined) {
+          extendedPatch.rating =
+            fieldsToSave.rating === null || Number.isNaN(Number(fieldsToSave.rating))
+              ? null
+              : Math.min(5, Math.max(0, Number(fieldsToSave.rating)));
+        }
+        if (fieldsToSave.soldCount !== undefined) {
+          extendedPatch.sold_count =
+            fieldsToSave.soldCount === null || Number.isNaN(Number(fieldsToSave.soldCount))
+              ? 0
+              : Math.max(0, Math.floor(Number(fieldsToSave.soldCount)));
+        }
+        if (fieldsToSave.promoBadge !== undefined) {
+          extendedPatch.promo_badge = fieldsToSave.promoBadge?.trim() || '';
+        }
+
+        let res = await supabase
           .from('products')
-          .update(dbPatch)
+          .update(extendedPatch)
           .eq('id', id)
           .select()
           .single();
 
-        if (error) {
-          showNotification(`Failed to update product: ${error.message}`, 'error');
+        if (res.error && isMissingColumnError(res.error)) {
+          res = await supabase
+            .from('products')
+            .update(dbPatch)
+            .eq('id', id)
+            .select()
+            .single();
+        }
+
+        if (res.error) {
+          showNotification(`Failed to update product: ${res.error.message}`, 'error');
           return;
         }
 
-        const updatedProduct = mapRowToProduct(data);
+        const updatedProduct = mapRowToProduct(res.data);
         setProducts(prev => prev.map(p => (p.id === id ? updatedProduct : p)));
         showNotification('Product updated in Supabase', 'success');
         return;
       }
 
+      const apiRes = await fetch(`/api/products/${id}`, {
+        method: 'PUT',
+        headers: getFallbackAuthHeaders(),
+        body: JSON.stringify(fieldsToSave),
+      }).catch(() => null);
+
+      if (apiRes && !apiRes.ok) {
+        const errData = await apiRes.json().catch(() => ({}));
+        showNotification(errData.error || 'Failed to update product.', 'error');
+        return;
+      }
+
       setProducts(prev => prev.map(p => (p.id === id ? { ...p, ...fieldsToSave } : p)));
-      try {
-        await fetch(`/api/products/${id}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(fieldsToSave),
-        });
-      } catch {}
       showNotification('Product details updated', 'success');
     } catch (err: any) {
       showNotification(err?.message || 'Failed to update product', 'error');
@@ -1242,10 +1523,17 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return;
     }
 
+    const apiRes = await fetch(`/api/products/${id}`, {
+      method: 'DELETE',
+      headers: getFallbackAuthHeaders(),
+    }).catch(() => null);
+
+    if (apiRes && !apiRes.ok) {
+      showNotification('Failed to delete product.', 'error');
+      return;
+    }
+
     setProducts(prev => prev.filter(p => p.id !== id));
-    try {
-      await fetch(`/api/products/${id}`, { method: 'DELETE' });
-    } catch {}
     showNotification('Product deleted', 'info');
   };
 
@@ -1271,35 +1559,46 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         return;
       }
 
-      const { data, error } = await supabase
+      let res = await supabase
         .from('products')
-        .insert(mapProductToRow(duplicated))
+        .insert(mapProductToRow(duplicated, true))
         .select()
         .single();
 
-      if (error) {
-        showNotification(`Failed to duplicate product: ${error.message}`, 'error');
+      if (res.error && isMissingColumnError(res.error)) {
+        res = await supabase
+          .from('products')
+          .insert(mapProductToRow(duplicated, false))
+          .select()
+          .single();
+      }
+
+      if (res.error) {
+        showNotification(`Failed to duplicate product: ${res.error.message}`, 'error');
         return;
       }
 
-      const saved = mapRowToProduct(data);
+      const saved = mapRowToProduct(res.data);
       setProducts(prev => [saved, ...prev]);
       showNotification(`Duplicated product saved: ${saved.name}`, 'success');
       return;
     }
 
+    const apiRes = await fetch('/api/products', {
+      method: 'POST',
+      headers: getFallbackAuthHeaders(),
+      body: JSON.stringify(duplicated),
+    }).catch(() => null);
+
+    if (apiRes && !apiRes.ok) {
+      showNotification('Failed to duplicate product.', 'error');
+      return;
+    }
+
     setProducts(prev => [duplicated, ...prev]);
-    try {
-      await fetch('/api/products', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(duplicated),
-      });
-    } catch {}
     showNotification(`Duplicated product created: ${duplicated.name}`, 'success');
   };
 
-  // Category Management
   const addCategory = async (catData: Omit<Category, 'id'>) => {
     const trimmedName = catData.name.trim();
     const existing = categories.find(
@@ -1345,14 +1644,18 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return;
     }
 
+    const apiRes = await fetch('/api/categories', {
+      method: 'POST',
+      headers: getFallbackAuthHeaders(),
+      body: JSON.stringify(newCat),
+    }).catch(() => null);
+
+    if (apiRes && !apiRes.ok) {
+      showNotification('Failed to add category.', 'error');
+      return;
+    }
+
     setCategories(prev => [...prev, newCat]);
-    try {
-      await fetch('/api/categories', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newCat),
-      });
-    } catch {}
     showNotification(`Category "${newCat.name}" added`, 'success');
   };
 
@@ -1419,6 +1722,17 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return;
     }
 
+    const apiRes = await fetch(`/api/categories/${id}`, {
+      method: 'PUT',
+      headers: getFallbackAuthHeaders(),
+      body: JSON.stringify(cleanFields),
+    }).catch(() => null);
+
+    if (apiRes && !apiRes.ok) {
+      showNotification('Failed to update category.', 'error');
+      return;
+    }
+
     setCategories(prev => prev.map(c => (c.id === id ? { ...c, ...cleanFields } : c)));
 
     if (oldName && newName && oldName !== newName) {
@@ -1433,20 +1747,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         try {
           await fetch(`/api/products/${prod.id}`, {
             method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
+            headers: getFallbackAuthHeaders(),
             body: JSON.stringify({ category: newName }),
           });
         } catch {}
       }
     }
 
-    try {
-      await fetch(`/api/categories/${id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(cleanFields),
-      });
-    } catch {}
     showNotification('Category updated', 'success');
   };
 
@@ -1465,9 +1772,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         return;
       }
     } else {
-      try {
-        await fetch(`/api/categories/${id}`, { method: 'DELETE' });
-      } catch {}
+      const apiRes = await fetch(`/api/categories/${id}`, {
+        method: 'DELETE',
+        headers: getFallbackAuthHeaders(),
+      }).catch(() => null);
+      if (apiRes && !apiRes.ok) {
+        showNotification('Failed to delete category.', 'error');
+        return;
+      }
     }
 
     setCategories(prev => prev.filter(c => c.id !== id));
@@ -1492,6 +1804,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     paymentMethod: PaymentMethod;
     paymentPhoneNumber?: string;
     transactionId?: string;
+    paymentScreenshotUrl?: string;
   }): Promise<Order> => {
     const prefix = settings.store?.orderPrefix || 'DXS';
     const randomSuffix = Math.floor(10000 + Math.random() * 90000);
@@ -1514,6 +1827,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
 
     const grandTotal = cartSubtotal + deliveryFee;
+    const isMobileBanking = ['nagad', 'rocket', 'upay', 'bkash'].includes(orderData.paymentMethod);
+    const advanceAmount =
+      isMobileBanking && settings.payment.advanceDeliveryPolicyEnabled !== false
+        ? deliveryFee
+        : 0;
+    const remainingCodAmount = Math.max(0, grandTotal - advanceAmount);
 
     const newOrder: Order = {
       id: orderId,
@@ -1538,10 +1857,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       subtotal: cartSubtotal,
       deliveryCharge: deliveryFee,
       total: grandTotal,
+      advanceAmount,
+      remainingCodAmount,
       paymentMethod: orderData.paymentMethod,
       paymentStatus: 'Pending',
       paymentPhoneNumber: orderData.paymentPhoneNumber,
       transactionId: orderData.transactionId,
+      paymentScreenshotUrl: orderData.paymentScreenshotUrl,
       orderStatus: 'Pending',
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
@@ -1549,18 +1871,23 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         {
           status: 'Order Placed',
           timestamp: new Date().toISOString(),
-          note: `Order submitted via website. Payment method: ${orderData.paymentMethod.toUpperCase()}${
-            orderData.transactionId ? ` (TrxID: ${orderData.transactionId})` : ''
+          note: `Order submitted via DX STORE. Payment: ${orderData.paymentMethod.toUpperCase()}${
+            advanceAmount > 0 ? ` (Advance delivery charge: ৳${advanceAmount}, COD due: ৳${remainingCodAmount})` : ''
+          }${orderData.transactionId ? ` • TrxID: ${orderData.transactionId}` : ''}${
+            orderData.paymentScreenshotUrl ? ' • Screenshot uploaded' : ''
           }`,
         },
       ],
     };
 
     if (isSupabaseConfigured && supabase) {
-      const { error } = await supabase.from('orders').insert(mapOrderToRow(newOrder));
-      if (error) {
-        console.error('Supabase order insert error:', error);
-        throw new Error(error.message || 'Failed to submit order to database.');
+      let res = await supabase.from('orders').insert(mapOrderToRow(newOrder, true));
+      if (res.error && isMissingColumnError(res.error)) {
+        res = await supabase.from('orders').insert(mapOrderToRow(newOrder, false));
+      }
+      if (res.error) {
+        console.error('Supabase order insert error:', res.error);
+        throw new Error(res.error.message || 'Failed to submit order to database.');
       }
     } else {
       try {
@@ -1683,13 +2010,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         return;
       }
     } else {
-      try {
-        await fetch(`/api/orders/${orderId}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ orderStatus: status }),
-        });
-      } catch {}
+      const apiRes = await fetch(`/api/orders/${orderId}`, {
+        method: 'PUT',
+        headers: getFallbackAuthHeaders(),
+        body: JSON.stringify({ orderStatus: status, timeline: updatedTimeline }),
+      }).catch(() => null);
+      if (apiRes && !apiRes.ok) {
+        showNotification('Failed to update order status.', 'error');
+        return;
+      }
     }
 
     setOrders(prev =>
@@ -1739,13 +2068,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         return;
       }
     } else {
-      try {
-        await fetch(`/api/orders/${orderId}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ paymentStatus: status }),
-        });
-      } catch {}
+      const apiRes = await fetch(`/api/orders/${orderId}`, {
+        method: 'PUT',
+        headers: getFallbackAuthHeaders(),
+        body: JSON.stringify({ paymentStatus: status, timeline: updatedTimeline }),
+      }).catch(() => null);
+      if (apiRes && !apiRes.ok) {
+        showNotification('Failed to update payment status.', 'error');
+        return;
+      }
     }
 
     setOrders(prev =>
@@ -1784,16 +2115,20 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return;
     }
 
+    const apiRes = await fetch('/api/reset', {
+      method: 'POST',
+      headers: getFallbackAuthHeaders(),
+    }).catch(() => null);
+    if (apiRes && !apiRes.ok) {
+      showNotification('Reset failed. Admin login required.', 'error');
+      return;
+    }
+
     setSettings(initialStoreSettings);
     setProducts(initialProducts);
     setCategories(initialCategories);
     setOrders(initialOrders);
     setCustomers(initialCustomers);
-
-    try {
-      await fetch('/api/reset', { method: 'POST' });
-    } catch {}
-
     showNotification('System reset to default configurations', 'info');
   };
 
@@ -1806,19 +2141,26 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         orders,
         customers,
         cart,
+        wishlistIds,
+        isLoadingStorefront,
         isAdminAuthenticated,
         adminUser,
         adminToken,
         activeView,
         selectedCategory,
         selectedProductId,
+        globalSearchQuery,
         trackingOrderId,
         notification,
         setActiveView,
         setSelectedCategory,
         setSelectedProductId,
+        openProductDetail,
+        setGlobalSearchQuery,
         setTrackingOrderId,
         showNotification,
+        toggleWishlist,
+        isWishlisted,
         addToCart,
         removeFromCart,
         updateCartQuantity,
@@ -1826,12 +2168,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         cartTotal,
         cartSubtotal,
         cartCount,
+        uploadPaymentScreenshot,
+        getPaymentScreenshotUrl,
         placeOrder,
         trackOrderByQuery,
         loginAdmin,
         logoutAdmin,
         changeAdminPassword,
         uploadProductImage,
+        uploadCategoryImage,
         updateSettings,
         addProduct,
         updateProduct,

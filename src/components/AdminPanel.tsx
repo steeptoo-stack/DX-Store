@@ -45,7 +45,12 @@ import {
   MessageCircle,
   HelpCircle,
   Sliders,
-  X
+  X,
+  Upload,
+  Loader2,
+  ExternalLink,
+  ZoomIn,
+  Wallet
 } from 'lucide-react';
 
 interface AdminPanelProps {
@@ -73,6 +78,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onOpenInvoice }) => {
     logoutAdmin,
     changeAdminPassword,
     adminToken,
+    uploadCategoryImage,
+    getPaymentScreenshotUrl,
     showNotification
   } = useStore();
 
@@ -84,6 +91,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onOpenInvoice }) => {
   const [orderStatusFilter, setOrderStatusFilter] = useState<string>('ALL');
   const [orderPaymentFilter, setOrderPaymentFilter] = useState<string>('ALL');
   const [selectedOrderDetails, setSelectedOrderDetails] = useState<Order | null>(null);
+  const [paymentProofUrl, setPaymentProofUrl] = useState<string | null>(null);
+  const [paymentProofLoading, setPaymentProofLoading] = useState(false);
+  const [proofLightboxOpen, setProofLightboxOpen] = useState(false);
 
   // --- PRODUCT FORM MODAL & FILTERS ---
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
@@ -99,6 +109,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onOpenInvoice }) => {
   const [editingCategory, setEditingCategory] = useState<Category | null>(null);
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
   const [categoryForm, setCategoryForm] = useState<Partial<Category>>({});
+  const [categoryImageUploading, setCategoryImageUploading] = useState(false);
 
   // --- CUSTOMER DETAILS MODAL ---
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
@@ -134,6 +145,39 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onOpenInvoice }) => {
     setAboutSettings(settings.about);
     setPolicySettings(settings.policies);
   }, [settings]);
+
+  // Resolve private payment screenshot URL when inspecting an order
+  React.useEffect(() => {
+    let active = true;
+    let blobToRevoke: string | null = null;
+    setProofLightboxOpen(false);
+
+    if (!selectedOrderDetails?.paymentScreenshotUrl) {
+      setPaymentProofUrl(null);
+      setPaymentProofLoading(false);
+      return;
+    }
+
+    setPaymentProofLoading(true);
+    setPaymentProofUrl(null);
+    getPaymentScreenshotUrl(selectedOrderDetails.paymentScreenshotUrl)
+      .then(resolved => {
+        if (!active) {
+          if (resolved && resolved.startsWith('blob:')) URL.revokeObjectURL(resolved);
+          return;
+        }
+        if (resolved && resolved.startsWith('blob:')) blobToRevoke = resolved;
+        setPaymentProofUrl(resolved);
+      })
+      .finally(() => {
+        if (active) setPaymentProofLoading(false);
+      });
+
+    return () => {
+      active = false;
+      if (blobToRevoke) URL.revokeObjectURL(blobToRevoke);
+    };
+  }, [selectedOrderDetails?.id, selectedOrderDetails?.paymentScreenshotUrl, getPaymentScreenshotUrl]);
 
   // --- DASHBOARD CALCULATIONS ---
   const totalSales = orders
@@ -208,7 +252,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onOpenInvoice }) => {
         description: '',
         specifications: [],
         features: [],
-        warranty: ''
+        warranty: '',
+        rating: undefined,
+        soldCount: undefined,
+        promoBadge: ''
       });
     }
     setIsProductModalOpen(true);
@@ -255,7 +302,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onOpenInvoice }) => {
       status,
       isVisible,
       images: currentImages,
-      mainImage: currentMain
+      mainImage: currentMain,
+      rating:
+        productForm.rating !== undefined && productForm.rating !== null && String(productForm.rating) !== ''
+          ? Math.min(5, Math.max(0, Number(productForm.rating)))
+          : undefined,
+      soldCount:
+        productForm.soldCount !== undefined && productForm.soldCount !== null && String(productForm.soldCount) !== ''
+          ? Math.max(0, Math.floor(Number(productForm.soldCount)))
+          : undefined,
+      promoBadge: productForm.promoBadge?.trim() || undefined
     };
 
     if (editingProduct) {
@@ -301,7 +357,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onOpenInvoice }) => {
 
   // Settings Save Handlers
   const savePaymentSettings = async () => {
-    await updateSettings({ payment: paymentSettings });
+    await updateSettings({ payment: paymentSettings, delivery: deliverySettings });
   };
 
   const saveStoreAndContactSettings = async () => {
@@ -375,7 +431,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onOpenInvoice }) => {
             </div>
             <div>
               <h2 className="text-base font-bold text-white tracking-tight">Admin Console</h2>
-              <span className="text-[10px] text-cyan-400 font-mono">DX Security Portal</span>
+              <span className="text-[10px] text-cyan-400 font-mono">DX STORE Portal</span>
             </div>
           </div>
 
@@ -461,7 +517,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onOpenInvoice }) => {
               }`}
             >
               <CreditCard className="w-4 h-4 text-pink-400" />
-              <span>Payment Settings (bKash/Nagad)</span>
+              <span>Payment Settings</span>
             </button>
 
             <button
@@ -855,11 +911,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onOpenInvoice }) => {
                               <span className="font-semibold text-slate-200 uppercase text-[11px] block">
                                 {ord.paymentMethod}
                               </span>
+                              {(ord.advanceAmount ?? 0) > 0 && (
+                                <span className="text-[10px] font-mono text-orange-300 block">
+                                  Adv: {currency}{(ord.advanceAmount ?? 0).toLocaleString()} | COD: {currency}{(ord.remainingCodAmount ?? Math.max(0, ord.total - (ord.advanceAmount ?? 0))).toLocaleString()}
+                                </span>
+                              )}
                               {ord.transactionId ? (
                                 <span className="font-mono text-cyan-300 text-[11px] block font-bold">
                                   Trx: {ord.transactionId}
                                 </span>
                               ) : null}
+                              {ord.paymentScreenshotUrl && (
+                                <span className="inline-block text-[10px] px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800 font-semibold">
+                                  Screenshot Attached
+                                </span>
+                              )}
                               {ord.paymentPhoneNumber && (
                                 <span className="text-slate-400 font-mono text-[10px] block">
                                   From: {ord.paymentPhoneNumber}
@@ -1264,55 +1330,284 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onOpenInvoice }) => {
               <div>
                 <h1 className="text-2xl font-black text-white">Payment Settings</h1>
                 <p className="text-xs text-slate-400">
-                  Update bKash number, Nagad number, COD toggles, and checkout instructions in real time
+                  Manage Nagad, Rocket, Upay, bKash, Cash on Delivery, advance policy, and delivery charges
                 </p>
               </div>
 
               <button
                 onClick={savePaymentSettings}
-                className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-500 hover:from-cyan-400 hover:to-blue-400 text-slate-950 font-bold text-xs shadow-lg shadow-cyan-500/20 flex items-center gap-2 cursor-pointer"
+                className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-400 hover:to-amber-400 text-slate-950 font-bold text-xs shadow-lg flex items-center gap-2 cursor-pointer"
               >
                 <Save className="w-4 h-4" />
-                <span>Save Payment Changes</span>
+                <span>Save Payment Settings</span>
               </button>
             </div>
 
-            <div className="p-4 bg-cyan-950/30 border border-cyan-800/80 rounded-2xl text-xs text-cyan-200 flex items-start gap-2.5">
-              <Sparkles className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" />
-              <span>
-                <strong>Live Sync:</strong> Any number or instruction you update here immediately appears on the customer checkout page. No code editing or redeployments required!
-              </span>
-            </div>
-
-            {/* bKash Configuration Card */}
-            <div className="p-6 rounded-2xl bg-slate-900 border border-pink-500/30 space-y-4">
-              <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+            {/* Advance Delivery Policy & Inline Delivery Charges */}
+            <div className="p-6 rounded-2xl bg-slate-900 border border-amber-500/40 space-y-4">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-800 gap-3">
                 <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-lg bg-pink-600/20 flex items-center justify-center text-pink-400 font-black">
-                    ৳
-                  </div>
+                  <Wallet className="w-5 h-5 text-amber-400" />
                   <div>
-                    <h3 className="font-bold text-white text-sm">bKash Manual Payment Settings</h3>
-                    <p className="text-[11px] text-pink-300">Send Money / Manual Transfer</p>
+                    <h3 className="font-bold text-white text-sm">Advance Delivery Charge Policy & Charges</h3>
+                    <p className="text-[11px] text-amber-300">
+                      Customers pay only delivery charge in advance; remaining product price is Cash on Delivery
+                    </p>
                   </div>
                 </div>
+                <label className="flex items-center gap-2 cursor-pointer shrink-0">
+                  <span className="text-xs text-slate-300">Policy Active</span>
+                  <input
+                    type="checkbox"
+                    checked={paymentSettings.advanceDeliveryPolicyEnabled !== false}
+                    onChange={e =>
+                      setPaymentSettings({
+                        ...paymentSettings,
+                        advanceDeliveryPolicyEnabled: e.target.checked,
+                      })
+                    }
+                    className="w-4 h-4 rounded bg-slate-950 border-slate-700 accent-amber-500"
+                  />
+                </label>
+              </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Inside Dhaka Charge ({currency})
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={deliverySettings.insideDhakaCharge}
+                    onChange={e =>
+                      setDeliverySettings({
+                        ...deliverySettings,
+                        insideDhakaCharge: Math.max(0, Number(e.target.value)),
+                      })
+                    }
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono text-white focus:outline-none focus:ring-1 focus:ring-amber-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Outside Dhaka Charge ({currency})
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={deliverySettings.outsideDhakaCharge}
+                    onChange={e =>
+                      setDeliverySettings({
+                        ...deliverySettings,
+                        outsideDhakaCharge: Math.max(0, Number(e.target.value)),
+                      })
+                    }
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono text-white focus:outline-none focus:ring-1 focus:ring-amber-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Free Delivery Over ({currency})
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={deliverySettings.freeDeliveryThreshold}
+                    onChange={e =>
+                      setDeliverySettings({
+                        ...deliverySettings,
+                        freeDeliveryThreshold: Math.max(0, Number(e.target.value)),
+                      })
+                    }
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono text-white focus:outline-none focus:ring-1 focus:ring-amber-500"
+                  />
+                  <p className="text-[10px] text-slate-500 mt-1">0 = disabled</p>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  Checkout Policy Notice (Bengali / English)
+                </label>
+                <textarea
+                  rows={2}
+                  value={paymentSettings.advanceDeliveryNotice || ''}
+                  onChange={e =>
+                    setPaymentSettings({
+                      ...paymentSettings,
+                      advanceDeliveryNotice: e.target.value,
+                    })
+                  }
+                  className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:ring-1 focus:ring-amber-500"
+                />
+              </div>
+            </div>
+
+            {/* Nagad */}
+            <div className="p-6 rounded-2xl bg-slate-900 border border-orange-500/40 space-y-4">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+                <div>
+                  <h3 className="font-bold text-white text-sm">Nagad Payment Settings</h3>
+                  <p className="text-[11px] text-orange-300">Default: 01721216545 (Send Money)</p>
+                </div>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <span className="text-xs text-slate-300">Enable Nagad</span>
+                  <input
+                    type="checkbox"
+                    checked={paymentSettings.nagadEnabled !== false}
+                    onChange={e => setPaymentSettings({ ...paymentSettings, nagadEnabled: e.target.checked })}
+                    className="w-4 h-4 accent-orange-500 rounded bg-slate-950 border-slate-700"
+                  />
+                </label>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">Nagad Number</label>
+                  <input
+                    type="text"
+                    value={paymentSettings.nagadNumber}
+                    onChange={e => setPaymentSettings({ ...paymentSettings, nagadNumber: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono text-white focus:outline-none focus:ring-1 focus:ring-orange-500"
+                    placeholder="01721216545"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">Instruction Label</label>
+                  <input
+                    type="text"
+                    value={paymentSettings.nagadType}
+                    onChange={e => setPaymentSettings({ ...paymentSettings, nagadType: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:ring-1 focus:ring-orange-500"
+                    placeholder="Send Money"
+                  />
+                </div>
+              </div>
+              <textarea
+                rows={2}
+                value={paymentSettings.nagadInstructions}
+                onChange={e => setPaymentSettings({ ...paymentSettings, nagadInstructions: e.target.value })}
+                className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:ring-1 focus:ring-orange-500"
+                placeholder="Nagad Send Money instructions..."
+              />
+            </div>
+
+            {/* Rocket */}
+            <div className="p-6 rounded-2xl bg-slate-900 border border-purple-500/40 space-y-4">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+                <div>
+                  <h3 className="font-bold text-white text-sm">Rocket Payment Settings</h3>
+                  <p className="text-[11px] text-purple-300">Default: 01721216545 (Send Money)</p>
+                </div>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <span className="text-xs text-slate-300">Enable Rocket</span>
+                  <input
+                    type="checkbox"
+                    checked={paymentSettings.rocketEnabled !== false}
+                    onChange={e => setPaymentSettings({ ...paymentSettings, rocketEnabled: e.target.checked })}
+                    className="w-4 h-4 accent-purple-500 rounded bg-slate-950 border-slate-700"
+                  />
+                </label>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">Rocket Number</label>
+                  <input
+                    type="text"
+                    value={paymentSettings.rocketNumber || ''}
+                    onChange={e => setPaymentSettings({ ...paymentSettings, rocketNumber: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono text-white focus:outline-none focus:ring-1 focus:ring-purple-500"
+                    placeholder="01721216545"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">Instruction Label</label>
+                  <input
+                    type="text"
+                    value={paymentSettings.rocketType || ''}
+                    onChange={e => setPaymentSettings({ ...paymentSettings, rocketType: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:ring-1 focus:ring-purple-500"
+                    placeholder="Send Money"
+                  />
+                </div>
+              </div>
+              <textarea
+                rows={2}
+                value={paymentSettings.rocketInstructions || ''}
+                onChange={e => setPaymentSettings({ ...paymentSettings, rocketInstructions: e.target.value })}
+                className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:ring-1 focus:ring-purple-500"
+                placeholder="Rocket Send Money instructions..."
+              />
+            </div>
+
+            {/* Upay */}
+            <div className="p-6 rounded-2xl bg-slate-900 border border-sky-500/40 space-y-4">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+                <div>
+                  <h3 className="font-bold text-white text-sm">Upay Payment Settings</h3>
+                  <p className="text-[11px] text-sky-300">Default: 01721216545 (Send Money)</p>
+                </div>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <span className="text-xs text-slate-300">Enable Upay</span>
+                  <input
+                    type="checkbox"
+                    checked={paymentSettings.upayEnabled !== false}
+                    onChange={e => setPaymentSettings({ ...paymentSettings, upayEnabled: e.target.checked })}
+                    className="w-4 h-4 accent-sky-500 rounded bg-slate-950 border-slate-700"
+                  />
+                </label>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">Upay Number</label>
+                  <input
+                    type="text"
+                    value={paymentSettings.upayNumber || ''}
+                    onChange={e => setPaymentSettings({ ...paymentSettings, upayNumber: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono text-white focus:outline-none focus:ring-1 focus:ring-sky-500"
+                    placeholder="01721216545"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">Instruction Label</label>
+                  <input
+                    type="text"
+                    value={paymentSettings.upayType || ''}
+                    onChange={e => setPaymentSettings({ ...paymentSettings, upayType: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:ring-1 focus:ring-sky-500"
+                    placeholder="Send Money"
+                  />
+                </div>
+              </div>
+              <textarea
+                rows={2}
+                value={paymentSettings.upayInstructions || ''}
+                onChange={e => setPaymentSettings({ ...paymentSettings, upayInstructions: e.target.value })}
+                className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:ring-1 focus:ring-sky-500"
+                placeholder="Upay Send Money instructions..."
+              />
+            </div>
+
+            {/* bKash */}
+            <div className="p-6 rounded-2xl bg-slate-900 border border-pink-500/30 space-y-4">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+                <div>
+                  <h3 className="font-bold text-white text-sm">bKash Payment Settings</h3>
+                  <p className="text-[11px] text-pink-300">Send Money / Personal Account</p>
+                </div>
                 <label className="flex items-center gap-2 cursor-pointer">
                   <span className="text-xs text-slate-300">Enable bKash</span>
                   <input
                     type="checkbox"
                     checked={paymentSettings.bkashEnabled}
                     onChange={e => setPaymentSettings({ ...paymentSettings, bkashEnabled: e.target.checked })}
-                    className="w-4 h-4 text-pink-500 rounded bg-slate-950 border-slate-700"
+                    className="w-4 h-4 accent-pink-500 rounded bg-slate-950 border-slate-700"
                   />
                 </label>
               </div>
-
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    bKash Personal / Payment Number <span className="text-pink-400">*</span>
-                  </label>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">bKash Number</label>
                   <input
                     type="text"
                     value={paymentSettings.bkashNumber}
@@ -1320,141 +1615,55 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onOpenInvoice }) => {
                     className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono text-white focus:outline-none focus:ring-1 focus:ring-pink-500"
                     placeholder="01761861680"
                   />
-                  <p className="text-[10px] text-slate-500 mt-1">Default: 01761861680</p>
                 </div>
-
                 <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    bKash Payment Type Label
-                  </label>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">Instruction Label</label>
                   <input
                     type="text"
                     value={paymentSettings.bkashType}
                     onChange={e => setPaymentSettings({ ...paymentSettings, bkashType: e.target.value })}
                     className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:ring-1 focus:ring-pink-500"
-                    placeholder="Manual Payment / Send Money"
+                    placeholder="Send Money"
                   />
                 </div>
               </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  bKash Payment Instructions shown to Customer
-                </label>
-                <textarea
-                  rows={4}
-                  value={paymentSettings.bkashInstructions}
-                  onChange={e => setPaymentSettings({ ...paymentSettings, bkashInstructions: e.target.value })}
-                  className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:ring-1 focus:ring-pink-500"
-                />
-              </div>
+              <textarea
+                rows={2}
+                value={paymentSettings.bkashInstructions}
+                onChange={e => setPaymentSettings({ ...paymentSettings, bkashInstructions: e.target.value })}
+                className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:ring-1 focus:ring-pink-500"
+              />
             </div>
 
-            {/* Nagad Configuration Card */}
-            <div className="p-6 rounded-2xl bg-slate-900 border border-orange-500/30 space-y-4">
-              <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-                <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-lg bg-orange-600/20 flex items-center justify-center text-orange-400 font-black">
-                    ৳
-                  </div>
-                  <div>
-                    <h3 className="font-bold text-white text-sm">Nagad Payment Settings</h3>
-                    <p className="text-[11px] text-orange-300">Configurable Nagad Account</p>
-                  </div>
-                </div>
-
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <span className="text-xs text-slate-300">Enable Nagad</span>
-                  <input
-                    type="checkbox"
-                    checked={paymentSettings.nagadEnabled}
-                    onChange={e => setPaymentSettings({ ...paymentSettings, nagadEnabled: e.target.checked })}
-                    className="w-4 h-4 text-orange-500 rounded bg-slate-950 border-slate-700"
-                  />
-                </label>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Nagad Number (Default: Not configured)
-                  </label>
-                  <input
-                    type="text"
-                    value={paymentSettings.nagadNumber}
-                    onChange={e => setPaymentSettings({ ...paymentSettings, nagadNumber: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono text-white focus:outline-none focus:ring-1 focus:ring-orange-500"
-                    placeholder="Enter Nagad number or keep 'Not configured'"
-                  />
-                  <p className="text-[10px] text-slate-500 mt-1">
-                    If set to "Not configured", customers will see that Nagad is currently awaiting setup.
-                  </p>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Nagad Payment Type Label
-                  </label>
-                  <input
-                    type="text"
-                    value={paymentSettings.nagadType}
-                    onChange={e => setPaymentSettings({ ...paymentSettings, nagadType: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:ring-1 focus:ring-orange-500"
-                    placeholder="Manual Payment / Send Money"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Nagad Payment Instructions
-                </label>
-                <textarea
-                  rows={3}
-                  value={paymentSettings.nagadInstructions}
-                  onChange={e => setPaymentSettings({ ...paymentSettings, nagadInstructions: e.target.value })}
-                  className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:ring-1 focus:ring-orange-500"
-                />
-              </div>
-            </div>
-
-            {/* Cash on Delivery Configuration Card */}
+            {/* Cash on Delivery */}
             <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
               <div className="flex items-center justify-between pb-3 border-b border-slate-800">
                 <div className="flex items-center gap-2">
                   <Truck className="w-5 h-5 text-emerald-400" />
                   <h3 className="font-bold text-white text-sm">Cash on Delivery (COD)</h3>
                 </div>
-
                 <label className="flex items-center gap-2 cursor-pointer">
-                  <span className="text-xs text-slate-300">Enable Cash on Delivery</span>
+                  <span className="text-xs text-slate-300">Allow Direct COD (no advance)</span>
                   <input
                     type="checkbox"
                     checked={paymentSettings.codEnabled}
                     onChange={e => setPaymentSettings({ ...paymentSettings, codEnabled: e.target.checked })}
-                    className="w-4 h-4 text-emerald-500 rounded bg-slate-950 border-slate-700"
+                    className="w-4 h-4 accent-emerald-500 rounded bg-slate-950 border-slate-700"
                   />
                 </label>
               </div>
-
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Extra COD Handling Charge ({currency})
-                  </label>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">Extra COD Charge ({currency})</label>
                   <input
                     type="number"
                     value={paymentSettings.codCharge}
                     onChange={e => setPaymentSettings({ ...paymentSettings, codCharge: Number(e.target.value) })}
                     className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono text-white focus:outline-none"
                   />
-                  <p className="text-[10px] text-slate-500 mt-1">Set to 0 for standard free COD handling.</p>
                 </div>
-
                 <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Minimum Order Amount for Checkout ({currency})
-                  </label>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">Minimum Order ({currency})</label>
                   <input
                     type="number"
                     value={paymentSettings.minOrderAmount}
@@ -1463,29 +1672,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onOpenInvoice }) => {
                   />
                 </div>
               </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Cash on Delivery Customer Instructions
-                </label>
-                <input
-                  type="text"
-                  value={paymentSettings.codInstructions}
-                  onChange={e => setPaymentSettings({ ...paymentSettings, codInstructions: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none"
-                />
-              </div>
+              <input
+                type="text"
+                value={paymentSettings.codInstructions}
+                onChange={e => setPaymentSettings({ ...paymentSettings, codInstructions: e.target.value })}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none"
+              />
             </div>
 
-            <div className="pt-2">
-              <button
-                onClick={savePaymentSettings}
-                className="w-full py-3.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-500 hover:from-cyan-400 hover:to-blue-400 text-slate-950 font-bold text-sm shadow-xl shadow-cyan-500/25 flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <Save className="w-4 h-4" />
-                <span>Save All Payment Settings</span>
-              </button>
-            </div>
+            <button
+              onClick={savePaymentSettings}
+              className="w-full py-3.5 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-400 hover:to-amber-400 text-slate-950 font-bold text-sm shadow-xl flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Save className="w-4 h-4" />
+              <span>Save All Payment & Delivery Settings</span>
+            </button>
           </div>
         )}
 
@@ -2233,6 +2434,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onOpenInvoice }) => {
               <h3 className="font-bold text-white text-sm border-b border-slate-800 pb-2">
                 Change Admin Login Password
               </h3>
+              <p className="text-[11px] text-slate-400 leading-relaxed">
+                Passwords are stored securely as salted hashes. On hosted Supabase Auth projects, you can also reset your admin password directly in Supabase Dashboard → Authentication → Users.
+              </p>
 
               {passwordChangeError && (
                 <div className="p-3 rounded-xl bg-red-950/60 border border-red-800 text-xs text-red-200 flex items-center gap-2">
@@ -2523,6 +2727,61 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onOpenInvoice }) => {
                     onChange={e => setProductForm({ ...productForm, warranty: e.target.value })}
                     placeholder="e.g. 1 Year Warranty (optional)"
                     className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white placeholder-slate-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {/* Optional Merchandising Stats (Rating / Sold Count / Promo Badge) */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 p-3.5 rounded-2xl bg-slate-950/60 border border-slate-800">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Rating (0–5) <span className="text-slate-500 font-normal">(Optional)</span>
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={5}
+                    step={0.1}
+                    value={productForm.rating ?? ''}
+                    onChange={e =>
+                      setProductForm({
+                        ...productForm,
+                        rating: e.target.value === '' ? undefined : Number(e.target.value),
+                      })
+                    }
+                    placeholder="e.g. 4.8"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs font-mono text-white placeholder-slate-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Sold Count <span className="text-slate-500 font-normal">(Optional)</span>
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={1}
+                    value={productForm.soldCount ?? ''}
+                    onChange={e =>
+                      setProductForm({
+                        ...productForm,
+                        soldCount: e.target.value === '' ? undefined : Number(e.target.value),
+                      })
+                    }
+                    placeholder="e.g. 120"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs font-mono text-white placeholder-slate-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Promo Badge <span className="text-slate-500 font-normal">(Optional)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={productForm.promoBadge || ''}
+                    onChange={e => setProductForm({ ...productForm, promoBadge: e.target.value })}
+                    placeholder="e.g. Best Seller, Hot"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs text-white placeholder-slate-500 focus:outline-none"
                   />
                 </div>
               </div>
@@ -2826,17 +3085,81 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onOpenInvoice }) => {
                 />
               </div>
 
-              <div>
-                <label className="block font-semibold text-slate-300 mb-1">
-                  Category Image URL <span className="text-slate-500">(Optional)</span>
+              <div className="space-y-2.5">
+                <label className="block font-semibold text-slate-300">
+                  Category Image <span className="text-slate-500 font-normal">(Upload or Paste URL)</span>
                 </label>
-                <input
-                  type="text"
-                  value={categoryForm.image || ''}
-                  onChange={e => setCategoryForm({ ...categoryForm, image: e.target.value })}
-                  placeholder="https://... (leave blank for default preview)"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 font-mono text-white placeholder-slate-500 focus:outline-none"
-                />
+
+                <div className="flex items-center gap-3">
+                  {categoryForm.image ? (
+                    <img
+                      src={categoryForm.image}
+                      alt="Category preview"
+                      referrerPolicy="no-referrer"
+                      className="w-14 h-14 rounded-xl object-cover border border-slate-700 bg-slate-950 shrink-0"
+                      onError={e => {
+                        (e.target as HTMLImageElement).src = './placeholder-product.svg';
+                      }}
+                    />
+                  ) : (
+                    <div className="w-14 h-14 rounded-xl border border-dashed border-slate-700 bg-slate-950 flex items-center justify-center text-slate-500 shrink-0">
+                      <Upload className="w-5 h-5" />
+                    </div>
+                  )}
+
+                  <div className="flex-1 space-y-2">
+                    <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 font-semibold cursor-pointer transition-colors">
+                      {categoryImageUploading ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin text-cyan-400" />
+                          <span>Uploading...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Upload className="w-4 h-4 text-cyan-400" />
+                          <span>Upload Image</span>
+                        </>
+                      )}
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/jpg,image/png,image/webp"
+                        className="hidden"
+                        disabled={categoryImageUploading}
+                        onChange={async e => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          setCategoryImageUploading(true);
+                          try {
+                            const { url } = await uploadCategoryImage(file);
+                            setCategoryForm(prev => ({ ...prev, image: url }));
+                            showNotification('Category image uploaded!', 'success');
+                          } catch (err: any) {
+                            showNotification(err?.message || 'Category image upload failed', 'error');
+                          } finally {
+                            setCategoryImageUploading(false);
+                            e.target.value = '';
+                          }
+                        }}
+                      />
+                    </label>
+                    {categoryForm.image && (
+                      <button
+                        type="button"
+                        onClick={() => setCategoryForm(prev => ({ ...prev, image: '' }))}
+                        className="ml-2 text-[11px] text-red-400 hover:underline cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
+                    <input
+                      type="text"
+                      value={categoryForm.image || ''}
+                      onChange={e => setCategoryForm({ ...categoryForm, image: e.target.value })}
+                      placeholder="https://... (optional image URL)"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 font-mono text-white placeholder-slate-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
               </div>
 
               <label className="flex items-center gap-2 cursor-pointer pt-2">
@@ -2946,13 +3269,80 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onOpenInvoice }) => {
                     <span className="text-slate-500">Transaction ID:</span>{' '}
                     <span className="font-mono text-cyan-400 font-bold">{selectedOrderDetails.transactionId || 'N/A'}</span>
                   </div>
+                  <div>
+                    <span className="text-slate-500">Advance Paid:</span>{' '}
+                    <span className="font-mono text-orange-300 font-bold">
+                      {currency}{(selectedOrderDetails.advanceAmount ?? 0).toLocaleString()}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">Remaining COD:</span>{' '}
+                    <span className="font-mono text-emerald-400 font-bold">
+                      {currency}{(selectedOrderDetails.remainingCodAmount ?? Math.max(0, selectedOrderDetails.total - (selectedOrderDetails.advanceAmount ?? 0))).toLocaleString()}
+                    </span>
+                  </div>
                   {selectedOrderDetails.paymentPhoneNumber && (
                     <div className="col-span-2">
-                      <span className="text-slate-500">Customer Payment Phone:</span>{' '}
+                      <span className="text-slate-500">Sender Phone:</span>{' '}
                       <span className="font-mono text-white font-bold">{selectedOrderDetails.paymentPhoneNumber}</span>
                     </div>
                   )}
                 </div>
+
+                {/* Payment Screenshot Preview */}
+                {selectedOrderDetails.paymentScreenshotUrl && (
+                  <div className="pt-2 border-t border-slate-800 space-y-2">
+                    <span className="text-[11px] font-bold text-slate-300 block">
+                      Payment Screenshot Proof
+                    </span>
+                    {paymentProofLoading ? (
+                      <div className="flex items-center gap-2 text-slate-400 text-xs py-3">
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Loading private screenshot...</span>
+                      </div>
+                    ) : paymentProofUrl ? (
+                      <div className="flex items-center gap-3 p-2.5 rounded-xl bg-slate-900 border border-slate-800">
+                        <button
+                          type="button"
+                          onClick={() => setProofLightboxOpen(true)}
+                          className="relative group shrink-0 cursor-pointer"
+                        >
+                          <img
+                            src={paymentProofUrl}
+                            alt="Payment screenshot proof"
+                            className="w-24 h-24 object-cover rounded-lg border border-slate-700"
+                          />
+                          <span className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 rounded-lg flex items-center justify-center transition-opacity">
+                            <ZoomIn className="w-5 h-5 text-white" />
+                          </span>
+                        </button>
+                        <div className="space-y-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setProofLightboxOpen(true)}
+                            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <ZoomIn className="w-3.5 h-3.5" />
+                            <span>Zoom Preview</span>
+                          </button>
+                          <a
+                            href={paymentProofUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-950 hover:bg-cyan-900 text-cyan-300 border border-cyan-800 text-xs font-semibold"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            <span>Open Original</span>
+                          </a>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-amber-400">
+                        Screenshot could not be loaded (ensure you are signed in as admin and migration 003 is applied).
+                      </p>
+                    )}
+                  </div>
+                )}
 
                 <div className="pt-2 flex items-center gap-2">
                   <button
@@ -3074,6 +3464,29 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onOpenInvoice }) => {
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Payment Screenshot Lightbox */}
+      {proofLightboxOpen && paymentProofUrl && (
+        <div
+          className="fixed inset-0 z-[60] bg-black/90 flex items-center justify-center p-4"
+          onClick={() => setProofLightboxOpen(false)}
+        >
+          <button
+            type="button"
+            onClick={() => setProofLightboxOpen(false)}
+            aria-label="Close preview"
+            className="absolute top-4 right-4 p-2 rounded-full bg-slate-800 text-white hover:bg-slate-700 cursor-pointer"
+          >
+            <X className="w-6 h-6" />
+          </button>
+          <img
+            src={paymentProofUrl}
+            alt="Payment Screenshot Full Size"
+            className="max-w-full max-h-[90vh] object-contain rounded-xl shadow-2xl"
+            onClick={e => e.stopPropagation()}
+          />
         </div>
       )}
 

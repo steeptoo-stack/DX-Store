@@ -5,71 +5,74 @@ import { Target, Eye, CheckCircle2 } from 'lucide-react';
 export const AboutView: React.FC = () => {
   const { settings, setActiveView } = useStore();
   const ab = settings.about;
+  const storeName = settings.store?.name || 'DX STORE';
 
   return (
-    <div className="py-12 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto space-y-12">
-      {/* Hero section */}
-      <div className="text-center space-y-4 max-w-3xl mx-auto">
-        <span className="text-xs font-mono font-bold uppercase tracking-widest text-cyan-400 bg-cyan-950 px-3 py-1 rounded-full border border-cyan-800">
-          About {settings.store.name || 'DX Security Bangladesh'}
+    <div className="py-8 sm:py-12 px-3 sm:px-6 lg:px-8 max-w-6xl mx-auto space-y-8">
+      <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-10 text-center space-y-3 shadow-[0_1px_4px_rgba(15,23,42,0.04)]">
+        <span className="inline-block text-xs font-bold uppercase tracking-wider text-[#f85606] bg-[#fff2eb] px-3 py-1 rounded-full">
+          About {storeName}
         </span>
-        <h1 className="text-3xl sm:text-4xl font-extrabold text-white tracking-tight">
+        <h1 className="text-2xl sm:text-4xl font-extrabold text-slate-900 tracking-tight">
           {ab.title}
         </h1>
-        <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
+        <p className="text-sm sm:text-base text-slate-600 leading-relaxed max-w-2xl mx-auto">
           {ab.description}
         </p>
       </div>
 
-      {/* Mission & Vision Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div className="p-6 sm:p-8 rounded-3xl bg-slate-900 border border-slate-800 space-y-3">
-          <div className="w-12 h-12 rounded-2xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-cyan-400">
-            <Target className="w-6 h-6" />
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
+        <div className="p-6 rounded-2xl bg-white border border-slate-200 space-y-3">
+          <div className="w-11 h-11 rounded-xl bg-[#fff2eb] text-[#f85606] flex items-center justify-center">
+            <Target className="w-5 h-5" />
           </div>
-          <h2 className="text-xl font-bold text-white">Our Mission</h2>
-          <p className="text-sm text-slate-300 leading-relaxed">{ab.mission}</p>
+          <h2 className="text-lg font-bold text-slate-900">Our Mission</h2>
+          <p className="text-sm text-slate-600 leading-relaxed">{ab.mission}</p>
         </div>
 
-        <div className="p-6 sm:p-8 rounded-3xl bg-slate-900 border border-slate-800 space-y-3">
-          <div className="w-12 h-12 rounded-2xl bg-blue-500/10 border border-blue-500/30 flex items-center justify-center text-blue-400">
-            <Eye className="w-6 h-6" />
+        <div className="p-6 rounded-2xl bg-white border border-slate-200 space-y-3">
+          <div className="w-11 h-11 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
+            <Eye className="w-5 h-5" />
           </div>
-          <h2 className="text-xl font-bold text-white">Our Vision</h2>
-          <p className="text-sm text-slate-300 leading-relaxed">{ab.vision}</p>
+          <h2 className="text-lg font-bold text-slate-900">Our Vision</h2>
+          <p className="text-sm text-slate-600 leading-relaxed">{ab.vision}</p>
         </div>
       </div>
 
-      {/* Company Info Box */}
-      <div className="p-8 rounded-3xl bg-gradient-to-r from-slate-900 to-slate-950 border border-slate-800 space-y-4">
-        <h2 className="text-xl font-bold text-white">Quality, Reliability & Customer Trust</h2>
-        <p className="text-sm text-slate-300 leading-relaxed">{ab.companyInfo}</p>
+      <div className="p-6 sm:p-8 rounded-2xl bg-white border border-slate-200 space-y-3">
+        <h2 className="text-lg font-bold text-slate-900">Quality, Reliability & Customer Trust</h2>
+        <p className="text-sm text-slate-600 leading-relaxed">{ab.companyInfo}</p>
       </div>
 
-      {/* Why Choose Us */}
-      <div className="space-y-6">
+      <div className="space-y-4">
         <div className="text-center">
-          <h2 className="text-2xl font-bold text-white">Why Businesses & Families Choose Us</h2>
-          <p className="text-xs text-slate-400 mt-1">Our commitment to quality assurance across Bangladesh</p>
+          <h2 className="text-xl sm:text-2xl font-bold text-slate-900">Why Shop with {storeName}</h2>
+          <p className="text-xs text-slate-500 mt-1">Our promise to customers across Bangladesh</p>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
           {ab.whyChooseUs.map((item, idx) => (
-            <div key={idx} className="p-5 rounded-2xl bg-slate-900/60 border border-slate-800 flex items-start gap-3">
-              <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
-              <p className="text-xs text-slate-200 font-medium leading-relaxed">{item}</p>
+            <div
+              key={idx}
+              className="p-4 rounded-2xl bg-white border border-slate-200 flex items-start gap-3"
+            >
+              <CheckCircle2 className="w-5 h-5 text-[#059669] shrink-0 mt-0.5" />
+              <p className="text-xs sm:text-sm text-slate-700 font-medium leading-relaxed">{item}</p>
             </div>
           ))}
         </div>
       </div>
 
-      {/* Call to action */}
-      <div className="text-center pt-6">
+      <div className="text-center pt-2">
         <button
-          onClick={() => setActiveView('shop')}
-          className="px-8 py-3.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-sm tracking-wide shadow-lg shadow-cyan-500/20 transition-all cursor-pointer"
+          type="button"
+          onClick={() => {
+            setActiveView('shop');
+            window.location.hash = '#/products';
+          }}
+          className="h-11 px-8 rounded-xl bg-[#f85606] hover:bg-[#e04b00] text-white font-bold text-sm transition-colors cursor-pointer"
         >
-          Browse Product Catalog
+          Browse All Products
         </button>
       </div>
     </div>

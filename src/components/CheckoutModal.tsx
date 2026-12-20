@@ -1,17 +1,23 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { useStore } from '../context/StoreContext';
 import { PaymentMethod } from '../types';
-import { 
-  X, 
-  ShieldCheck, 
-  Copy, 
-  Check, 
-  Truck, 
-  AlertCircle, 
-  ArrowRight, 
-  Lock, 
-  Info,
-  DollarSign
+import {
+  DEFAULT_ADVANCE_DELIVERY_NOTICE,
+  DEFAULT_PAYMENT_PROOF_NOTICE,
+} from '../data/initialData';
+import {
+  X,
+  ShieldCheck,
+  Copy,
+  Check,
+  Truck,
+  AlertCircle,
+  Lock,
+  Upload,
+  Trash2,
+  Image as ImageIcon,
+  Loader2,
+  Wallet,
 } from 'lucide-react';
 
 interface CheckoutModalProps {
@@ -20,12 +26,25 @@ interface CheckoutModalProps {
   onOrderPlaced: (orderId: string) => void;
 }
 
+interface MethodMeta {
+  id: PaymentMethod;
+  label: string;
+  number?: string;
+  type?: string;
+  instructions?: string;
+  enabled: boolean;
+  accentBg: string;
+  accentBorder: string;
+  badgeClass: string;
+}
+
 export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   isOpen,
   onClose,
-  onOrderPlaced
+  onOrderPlaced,
 }) => {
-  const { cart, cartSubtotal, settings, placeOrder, showNotification } = useStore();
+  const { cart, cartSubtotal, settings, placeOrder, uploadPaymentScreenshot, showNotification } =
+    useStore();
 
   const [customerName, setCustomerName] = useState('');
   const [phone, setPhone] = useState('');
@@ -35,22 +54,96 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const [address, setAddress] = useState('');
   const [notes, setNotes] = useState('');
 
-  // Payment Selection
+  const pay = settings.payment;
+
+  const allMethods: MethodMeta[] = [
+    {
+      id: 'nagad',
+      label: 'Nagad',
+      number: pay.nagadNumber || '01721216545',
+      type: pay.nagadType || 'Send Money',
+      instructions: pay.nagadInstructions,
+      enabled: pay.nagadEnabled !== false && pay.nagadNumber !== 'Not configured',
+      accentBg: 'bg-orange-50',
+      accentBorder: 'border-orange-500',
+      badgeClass: 'bg-orange-100 text-orange-700',
+    },
+    {
+      id: 'rocket',
+      label: 'Rocket',
+      number: pay.rocketNumber || '01721216545',
+      type: pay.rocketType || 'Send Money',
+      instructions: pay.rocketInstructions,
+      enabled: pay.rocketEnabled !== false && pay.rocketNumber !== 'Not configured',
+      accentBg: 'bg-purple-50',
+      accentBorder: 'border-purple-500',
+      badgeClass: 'bg-purple-100 text-purple-700',
+    },
+    {
+      id: 'upay',
+      label: 'Upay',
+      number: pay.upayNumber || '01721216545',
+      type: pay.upayType || 'Send Money',
+      instructions: pay.upayInstructions,
+      enabled: pay.upayEnabled !== false && pay.upayNumber !== 'Not configured',
+      accentBg: 'bg-sky-50',
+      accentBorder: 'border-sky-500',
+      badgeClass: 'bg-sky-100 text-sky-700',
+    },
+    {
+      id: 'bkash',
+      label: 'bKash',
+      number: pay.bkashNumber || '01761861680',
+      type: pay.bkashType || 'Send Money',
+      instructions: pay.bkashInstructions,
+      enabled: pay.bkashEnabled !== false && pay.bkashNumber !== 'Not configured',
+      accentBg: 'bg-pink-50',
+      accentBorder: 'border-pink-500',
+      badgeClass: 'bg-pink-100 text-pink-700',
+    },
+    {
+      id: 'cod',
+      label: 'Cash on Delivery',
+      instructions: pay.codInstructions,
+      enabled: pay.codEnabled !== false,
+      accentBg: 'bg-emerald-50',
+      accentBorder: 'border-emerald-500',
+      badgeClass: 'bg-emerald-100 text-emerald-700',
+    },
+  ];
+  const availableMethods = allMethods.filter(m => m.enabled);
+
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(() => {
-    if (settings.payment.bkashEnabled) return 'bkash';
-    if (settings.payment.codEnabled) return 'cod';
-    if (settings.payment.nagadEnabled) return 'nagad';
-    return 'bkash';
+    if (availableMethods.length > 0) return availableMethods[0].id;
+    return 'nagad';
   });
 
-  // Manual payment inputs
+  // Ensure selected method stays valid if admin updates payment settings
+  useEffect(() => {
+    if (availableMethods.length > 0 && !availableMethods.some(m => m.id === paymentMethod)) {
+      setPaymentMethod(availableMethods[0].id);
+    }
+  }, [availableMethods, paymentMethod]);
+
+  // Manual payment verification inputs
   const [paymentPhoneNumber, setPaymentPhoneNumber] = useState('');
   const [transactionId, setTransactionId] = useState('');
+  const [screenshotFile, setScreenshotFile] = useState<File | null>(null);
+  const [screenshotPreview, setScreenshotPreview] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Copied state
   const [copiedNumber, setCopiedNumber] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isUploadingScreenshot, setIsUploadingScreenshot] = useState(false);
   const [formErrors, setFormErrors] = useState<{ [key: string]: string }>({});
+
+  useEffect(() => {
+    return () => {
+      if (screenshotPreview) {
+        URL.revokeObjectURL(screenshotPreview);
+      }
+    };
+  }, [screenshotPreview]);
 
   if (!isOpen) return null;
 
@@ -67,18 +160,74 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     deliveryFee = 0;
   }
 
-  const codCharge = (paymentMethod === 'cod' && settings.payment.codCharge > 0)
-    ? settings.payment.codCharge
-    : 0;
+  const codCharge =
+    paymentMethod === 'cod' && settings.payment.codCharge > 0 ? settings.payment.codCharge : 0;
 
   const grandTotal = cartSubtotal + deliveryFee + codCharge;
 
-  // Clipboard copy handler
+  const isMobileBanking = paymentMethod !== 'cod';
+  const advancePolicyActive = pay.advanceDeliveryPolicyEnabled !== false;
+
+  // Under the advance delivery policy, customers pay ONLY delivery charge in advance via mobile banking
+  const advanceAmount = isMobileBanking
+    ? advancePolicyActive
+      ? deliveryFee
+      : grandTotal
+    : 0;
+  const remainingCodAmount = Math.max(0, grandTotal - advanceAmount);
+
+  const selectedMeta = availableMethods.find(m => m.id === paymentMethod);
+  const advanceNoticeText =
+    pay.advanceDeliveryNotice?.trim() || DEFAULT_ADVANCE_DELIVERY_NOTICE;
+
   const copyToClipboard = (text: string, label: string) => {
-    navigator.clipboard.writeText(text);
+    navigator.clipboard.writeText(text).catch(() => {});
     setCopiedNumber(label);
-    showNotification(`Copied ${text} to clipboard`, 'success');
-    setTimeout(() => setCopiedNumber(null), 2500);
+    showNotification(`Copied ${text}`, 'success');
+    setTimeout(() => setCopiedNumber(null), 2200);
+  };
+
+  const handleScreenshotChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+    if (!allowedTypes.includes(file.type.toLowerCase())) {
+      setFormErrors(prev => ({
+        ...prev,
+        paymentProof: 'Only JPG, JPEG, PNG, and WEBP image files are supported.',
+      }));
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setFormErrors(prev => ({
+        ...prev,
+        paymentProof: 'Screenshot file must be smaller than 5MB.',
+      }));
+      return;
+    }
+
+    if (screenshotPreview) {
+      URL.revokeObjectURL(screenshotPreview);
+    }
+    setScreenshotFile(file);
+    setScreenshotPreview(URL.createObjectURL(file));
+    setFormErrors(prev => {
+      const next = { ...prev };
+      delete next.paymentProof;
+      return next;
+    });
+  };
+
+  const handleRemoveScreenshot = () => {
+    if (screenshotPreview) {
+      URL.revokeObjectURL(screenshotPreview);
+    }
+    setScreenshotFile(null);
+    setScreenshotPreview(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
   };
 
   const validate = () => {
@@ -93,38 +242,24 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     } else {
       const cleanPhone = phone.replace(/[^0-9]/g, '');
       if (cleanPhone.length < 11) {
-        errors.phone = 'Please enter a valid 11-digit Bangladesh phone number (e.g. 017xxxxxxxx)';
+        errors.phone = 'Please enter a valid 11-digit phone number (e.g. 017xxxxxxxx)';
       }
-    }
-
-    if (!address.trim()) {
-      errors.address = 'Detailed delivery address is required';
     }
 
     if (!thana.trim()) {
       errors.thana = 'Thana / Upazila is required';
     }
 
-    // Payment validation
-    if (paymentMethod === 'bkash') {
-      if (!paymentPhoneNumber.trim()) {
-        errors.paymentPhoneNumber = 'Sender bKash number is required';
-      }
-      if (!transactionId.trim()) {
-        errors.transactionId = 'bKash Transaction ID (TrxID) is required';
-      }
+    if (!address.trim()) {
+      errors.address = 'Detailed delivery address is required';
     }
 
-    if (paymentMethod === 'nagad') {
-      if (settings.payment.nagadNumber === 'Not configured') {
-        errors.paymentMethod = 'Nagad is not configured yet. Please choose bKash or Cash on Delivery.';
-      } else {
-        if (!paymentPhoneNumber.trim()) {
-          errors.paymentPhoneNumber = 'Sender Nagad number is required';
-        }
-        if (!transactionId.trim()) {
-          errors.transactionId = 'Nagad Transaction ID (TrxID) is required';
-        }
+    // IMPORTANT RULE: Transaction ID OR Payment Screenshot — either ONE is sufficient
+    if (isMobileBanking && advanceAmount > 0) {
+      const hasTrxId = transactionId.trim().length > 0;
+      const hasScreenshot = Boolean(screenshotFile);
+      if (!hasTrxId && !hasScreenshot) {
+        errors.paymentProof = DEFAULT_PAYMENT_PROOF_NOTICE;
       }
     }
 
@@ -135,7 +270,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!validate()) {
-      showNotification('Please fill all required checkout fields', 'error');
+      showNotification('Please complete the required fields', 'error');
       return;
     }
 
@@ -146,6 +281,14 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
     setIsSubmitting(true);
     try {
+      let uploadedProofUrl: string | undefined;
+      if (isMobileBanking && screenshotFile) {
+        setIsUploadingScreenshot(true);
+        const uploaded = await uploadPaymentScreenshot(screenshotFile);
+        uploadedProofUrl = uploaded.url;
+        setIsUploadingScreenshot(false);
+      }
+
       const order = await placeOrder({
         customerName: customerName.trim(),
         phone: phone.trim(),
@@ -156,571 +299,599 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         notes: notes.trim(),
         paymentMethod,
         paymentPhoneNumber: paymentPhoneNumber.trim() || undefined,
-        transactionId: transactionId.trim().toUpperCase() || undefined
+        transactionId: transactionId.trim().toUpperCase() || undefined,
+        paymentScreenshotUrl: uploadedProofUrl,
       });
 
+      handleRemoveScreenshot();
       onClose();
       onOrderPlaced(order.id);
     } catch (err: any) {
-      showNotification(err?.message || 'Failed to submit order. Please try again.', 'error');
+      showNotification(err?.message || 'Failed to place order. Please try again.', 'error');
     } finally {
+      setIsUploadingScreenshot(false);
       setIsSubmitting(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200">
-      <div 
-        className="relative w-full max-w-4xl bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
+    <div
+      className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-5"
+      onClick={onClose}
+    >
+      <div
+        className="relative w-full max-w-4xl bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[94vh]"
         onClick={e => e.stopPropagation()}
       >
-        {/* Modal Header */}
-        <div className="flex items-center justify-between p-4 sm:p-6 border-b border-slate-800 bg-slate-950/70">
+        {/* Header */}
+        <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-200 bg-white">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-cyan-500/20 border border-cyan-500/30 flex items-center justify-center text-cyan-400">
+            <div className="w-9 h-9 rounded-xl bg-[#fff2eb] text-[#f85606] flex items-center justify-center shrink-0">
               <ShieldCheck className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base sm:text-lg font-bold text-white">
-                Complete Your Order
+              <h2 className="text-base sm:text-lg font-bold text-slate-900 leading-tight">
+                Checkout
               </h2>
-              <p className="text-xs text-slate-400">
-                100% Authentic Products & Nationwide Delivery
+              <p className="text-[11px] sm:text-xs text-slate-500">
+                Complete delivery & payment details
               </p>
             </div>
           </div>
 
           <button
+            type="button"
             onClick={onClose}
-            className="p-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-xl transition-colors"
+            aria-label="Close checkout"
+            className="w-9 h-9 rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Form Body */}
-        <form onSubmit={handleSubmit} className="overflow-y-auto p-4 sm:p-6 space-y-6 flex-1">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-            
-            {/* Left Column: Customer & Shipping Details */}
-            <div className="lg:col-span-7 space-y-5">
-              <div className="border-b border-slate-800 pb-2">
-                <h3 className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
-                  <span className="w-5 h-5 rounded-full bg-cyan-500 text-slate-950 text-xs font-bold flex items-center justify-center">1</span>
+        {/* Form */}
+        <form onSubmit={handleSubmit} className="overflow-y-auto p-4 sm:p-6 flex-1 bg-[#f5f5f5]">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6">
+            {/* Left Column: Delivery Info */}
+            <div className="lg:col-span-6 space-y-4">
+              <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-4">
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2 border-b border-slate-100 pb-2.5">
+                  <span className="w-5 h-5 rounded-full bg-[#f85606] text-white text-xs font-bold flex items-center justify-center">
+                    1
+                  </span>
                   <span>Delivery Information</span>
                 </h3>
-              </div>
 
-              <div className="space-y-4">
-                {/* Full Name */}
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Full Name <span className="text-red-400">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={customerName}
-                    onChange={e => setCustomerName(e.target.value)}
-                    placeholder="e.g. Engr. Tanvir Ahmed"
-                    className={`w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 ${
-                      formErrors.customerName ? 'border-red-500' : 'border-slate-800'
-                    }`}
-                  />
-                  {formErrors.customerName && (
-                    <p className="text-[11px] text-red-400 mt-1">{formErrors.customerName}</p>
-                  )}
-                </div>
-
-                {/* Phone & Email */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-3.5">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">
-                      Phone Number (BD) <span className="text-red-400">*</span>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Full Name <span className="text-red-500">*</span>
                     </label>
                     <input
-                      type="tel"
-                      value={phone}
-                      onChange={e => setPhone(e.target.value)}
-                      placeholder="017xxxxxxxx"
-                      className={`w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 font-mono ${
-                        formErrors.phone ? 'border-red-500' : 'border-slate-800'
+                      type="text"
+                      value={customerName}
+                      onChange={e => setCustomerName(e.target.value)}
+                      placeholder="Your full name"
+                      className={`w-full h-11 px-3.5 rounded-xl bg-[#f5f5f5] border text-sm text-slate-900 placeholder-slate-400 focus:bg-white focus:outline-none focus:border-[#f85606] ${
+                        formErrors.customerName ? 'border-red-500' : 'border-slate-200'
                       }`}
                     />
-                    {formErrors.phone && (
-                      <p className="text-[11px] text-red-400 mt-1">{formErrors.phone}</p>
+                    {formErrors.customerName && (
+                      <p className="text-[11px] text-red-600 mt-1">{formErrors.customerName}</p>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Phone Number <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        type="tel"
+                        value={phone}
+                        onChange={e => setPhone(e.target.value)}
+                        placeholder="017xxxxxxxx"
+                        className={`w-full h-11 px-3.5 rounded-xl bg-[#f5f5f5] border text-sm font-mono text-slate-900 placeholder-slate-400 focus:bg-white focus:outline-none focus:border-[#f85606] ${
+                          formErrors.phone ? 'border-red-500' : 'border-slate-200'
+                        }`}
+                      />
+                      {formErrors.phone && (
+                        <p className="text-[11px] text-red-600 mt-1">{formErrors.phone}</p>
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Email <span className="text-slate-400 font-normal">(Optional)</span>
+                      </label>
+                      <input
+                        type="email"
+                        value={email}
+                        onChange={e => setEmail(e.target.value)}
+                        placeholder="name@example.com"
+                        className="w-full h-11 px-3.5 rounded-xl bg-[#f5f5f5] border border-slate-200 text-sm text-slate-900 placeholder-slate-400 focus:bg-white focus:outline-none focus:border-[#f85606]"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Region Selector */}
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Delivery Area <span className="text-red-500">*</span>
+                    </label>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => setDistrict('Dhaka')}
+                        className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                          district === 'Dhaka'
+                            ? 'bg-[#fff2eb] border-[#f85606] text-slate-900'
+                            : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
+                        }`}
+                      >
+                        <p className="font-bold text-xs">Inside Dhaka</p>
+                        <p className="text-xs font-bold text-[#f85606] tabular-nums mt-0.5">
+                          {currency}
+                          {settings.delivery.insideDhakaCharge}
+                        </p>
+                        <p className="text-[10px] text-slate-500 mt-0.5">
+                          {settings.delivery.estimatedDeliveryInside}
+                        </p>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setDistrict('Outside Dhaka')}
+                        className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                          district === 'Outside Dhaka'
+                            ? 'bg-[#fff2eb] border-[#f85606] text-slate-900'
+                            : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
+                        }`}
+                      >
+                        <p className="font-bold text-xs">Outside Dhaka</p>
+                        <p className="text-xs font-bold text-[#f85606] tabular-nums mt-0.5">
+                          {currency}
+                          {settings.delivery.outsideDhakaCharge}
+                        </p>
+                        <p className="text-[10px] text-slate-500 mt-0.5">
+                          {settings.delivery.estimatedDeliveryOutside}
+                        </p>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Thana / Upazila <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={thana}
+                      onChange={e => setThana(e.target.value)}
+                      placeholder="e.g. Dhanmondi, Uttara, Mirpur, Sadar"
+                      className={`w-full h-11 px-3.5 rounded-xl bg-[#f5f5f5] border text-sm text-slate-900 placeholder-slate-400 focus:bg-white focus:outline-none focus:border-[#f85606] ${
+                        formErrors.thana ? 'border-red-500' : 'border-slate-200'
+                      }`}
+                    />
+                    {formErrors.thana && (
+                      <p className="text-[11px] text-red-600 mt-1">{formErrors.thana}</p>
                     )}
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">
-                      Email Address <span className="text-slate-500">(Optional)</span>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Full Delivery Address <span className="text-red-500">*</span>
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={address}
+                      onChange={e => setAddress(e.target.value)}
+                      placeholder="House / Flat / Road / Area / Landmark"
+                      className={`w-full p-3 rounded-xl bg-[#f5f5f5] border text-sm text-slate-900 placeholder-slate-400 focus:bg-white focus:outline-none focus:border-[#f85606] ${
+                        formErrors.address ? 'border-red-500' : 'border-slate-200'
+                      }`}
+                    />
+                    {formErrors.address && (
+                      <p className="text-[11px] text-red-600 mt-1">{formErrors.address}</p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      Delivery Notes <span className="text-slate-400 font-normal">(Optional)</span>
                     </label>
                     <input
-                      type="email"
-                      value={email}
-                      onChange={e => setEmail(e.target.value)}
-                      placeholder="name@example.com"
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+                      type="text"
+                      value={notes}
+                      onChange={e => setNotes(e.target.value)}
+                      placeholder="e.g. Call before delivery"
+                      className="w-full h-10 px-3.5 rounded-xl bg-[#f5f5f5] border border-slate-200 text-xs text-slate-900 placeholder-slate-400 focus:bg-white focus:outline-none focus:border-[#f85606]"
                     />
                   </div>
                 </div>
-
-                {/* District Selection */}
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Delivery Region <span className="text-red-400">*</span>
-                  </label>
-                  <div className="grid grid-cols-2 gap-3">
-                    <button
-                      type="button"
-                      onClick={() => setDistrict('Dhaka')}
-                      className={`p-3 rounded-xl border text-left transition-all ${
-                        district === 'Dhaka'
-                          ? 'bg-cyan-950/60 border-cyan-500 text-cyan-300 shadow-md shadow-cyan-950/40'
-                          : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
-                      }`}
-                    >
-                      <p className="font-semibold text-xs">Inside Dhaka</p>
-                      <p className="text-[11px] text-slate-400 mt-0.5">
-                        Fee: {currency}{settings.delivery.insideDhakaCharge}
-                      </p>
-                      <p className="text-[10px] text-cyan-400 mt-0.5 font-mono">
-                        {settings.delivery.estimatedDeliveryInside}
-                      </p>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setDistrict('Outside Dhaka')}
-                      className={`p-3 rounded-xl border text-left transition-all ${
-                        district === 'Outside Dhaka'
-                          ? 'bg-cyan-950/60 border-cyan-500 text-cyan-300 shadow-md shadow-cyan-950/40'
-                          : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
-                      }`}
-                    >
-                      <p className="font-semibold text-xs">Outside Dhaka (All 64 Dist.)</p>
-                      <p className="text-[11px] text-slate-400 mt-0.5">
-                        Fee: {currency}{settings.delivery.outsideDhakaCharge}
-                      </p>
-                      <p className="text-[10px] text-cyan-400 mt-0.5 font-mono">
-                        {settings.delivery.estimatedDeliveryOutside}
-                      </p>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Thana/Upazila */}
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Thana / Upazila <span className="text-red-400">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={thana}
-                    onChange={e => setThana(e.target.value)}
-                    placeholder="e.g. Dhanmondi, Uttara, Panchlaish, Bogura Sadar"
-                    className={`w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 ${
-                      formErrors.thana ? 'border-red-500' : 'border-slate-800'
-                    }`}
-                  />
-                  {formErrors.thana && (
-                    <p className="text-[11px] text-red-400 mt-1">{formErrors.thana}</p>
-                  )}
-                </div>
-
-                {/* Detailed Street Address */}
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Detailed Delivery Address <span className="text-red-400">*</span>
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={address}
-                    onChange={e => setAddress(e.target.value)}
-                    placeholder="House / Flat / Road / Sector / Landmark"
-                    className={`w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 ${
-                      formErrors.address ? 'border-red-500' : 'border-slate-800'
-                    }`}
-                  />
-                  {formErrors.address && (
-                    <p className="text-[11px] text-red-400 mt-1">{formErrors.address}</p>
-                  )}
-                </div>
-
-                {/* Order Notes */}
-                <div>
-                  <label className="block text-xs font-semibold text-slate-400 mb-1">
-                    Order / Delivery Notes (Optional)
-                  </label>
-                  <input
-                    type="text"
-                    value={notes}
-                    onChange={e => setNotes(e.target.value)}
-                    placeholder="e.g. Call before delivery, preferred delivery time"
-                    className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-500"
-                  />
-                </div>
               </div>
-            </div>
 
-            {/* Right Column: Payment Method Selection & Order Review */}
-            <div className="lg:col-span-5 space-y-5">
-              {/* Items in Order with Product Images */}
-              <div className="p-3.5 bg-slate-950/80 border border-slate-800 rounded-2xl space-y-2.5">
-                <div className="flex items-center justify-between text-xs font-bold text-slate-300">
-                  <span className="uppercase tracking-wider">Order Items ({cart.length})</span>
-                  <span className="text-cyan-400 font-mono">{currency}{cartSubtotal.toLocaleString()}</span>
+              {/* Order Items Preview */}
+              <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2.5">
+                <div className="flex items-center justify-between text-xs font-bold text-slate-800">
+                  <span>Order Items ({cart.length})</span>
+                  <span className="text-[#f85606] tabular-nums">
+                    {currency}
+                    {cartSubtotal.toLocaleString()}
+                  </span>
                 </div>
-                <div className="space-y-2 max-h-36 overflow-y-auto pr-1">
+                <div className="space-y-2 max-h-40 overflow-y-auto pr-1">
                   {cart.map(({ product, quantity }) => (
-                    <div key={product.id} className="flex items-center gap-2.5 text-xs bg-slate-900/50 p-2 rounded-xl border border-slate-850">
+                    <div
+                      key={product.id}
+                      className="flex items-center gap-2.5 text-xs bg-[#fafafa] p-2 rounded-xl border border-slate-100"
+                    >
                       <img
-                        src={product.mainImage || (product.images && product.images[0]) || './placeholder-product.svg'}
+                        src={
+                          product.mainImage ||
+                          (product.images && product.images[0]) ||
+                          './placeholder-product.svg'
+                        }
                         alt={product.name}
-                        className="w-10 h-10 object-cover rounded-lg border border-slate-800 shrink-0"
-                        onError={(e) => {
-                          (e.target as HTMLImageElement).src = './placeholder-product.svg';
+                        referrerPolicy="no-referrer"
+                        className="w-10 h-10 object-cover rounded-lg border border-slate-200 bg-white shrink-0"
+                        onError={e => {
+                          const img = e.target as HTMLImageElement;
+                          if (!img.src.endsWith('placeholder-product.svg')) {
+                            img.src = './placeholder-product.svg';
+                          }
                         }}
                       />
                       <div className="min-w-0 flex-1">
-                        <p className="font-semibold text-white truncate text-xs">{product.name}</p>
-                        <p className="text-[11px] text-slate-400">Qty: {quantity} × {currency}{(product.discountPrice ?? product.price).toLocaleString()}</p>
+                        <p className="font-semibold text-slate-900 truncate">{product.name}</p>
+                        <p className="text-[11px] text-slate-500 tabular-nums">
+                          {quantity} × {currency}
+                          {(product.discountPrice ?? product.price).toLocaleString()}
+                        </p>
                       </div>
-                      <span className="font-mono text-cyan-400 font-bold shrink-0">
-                        {currency}{((product.discountPrice ?? product.price) * quantity).toLocaleString()}
+                      <span className="font-bold text-slate-900 tabular-nums shrink-0">
+                        {currency}
+                        {((product.discountPrice ?? product.price) * quantity).toLocaleString()}
                       </span>
                     </div>
                   ))}
                 </div>
               </div>
+            </div>
 
-              <div className="border-b border-slate-800 pb-2">
-                <h3 className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
-                  <span className="w-5 h-5 rounded-full bg-cyan-500 text-slate-950 text-xs font-bold flex items-center justify-center">2</span>
+            {/* Right Column: Payment Policy, Mobile Banking, Proof & Summary */}
+            <div className="lg:col-span-6 space-y-4">
+              <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-4">
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2 border-b border-slate-100 pb-2.5">
+                  <span className="w-5 h-5 rounded-full bg-[#f85606] text-white text-xs font-bold flex items-center justify-center">
+                    2
+                  </span>
                   <span>Payment Method</span>
                 </h3>
-              </div>
 
-              {/* Payment Methods Options */}
-              <div className="space-y-2.5">
-                {/* 1. Cash on Delivery */}
-                {settings.payment.codEnabled && (
-                  <label
-                    className={`flex items-start gap-3 p-3.5 rounded-2xl border cursor-pointer transition-all ${
-                      paymentMethod === 'cod'
-                        ? 'bg-cyan-950/50 border-cyan-500 text-white'
-                        : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
-                    }`}
+                {/* Required Bengali Advance Delivery Policy Notice */}
+                <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 text-xs sm:text-[13px] leading-relaxed flex items-start gap-2.5">
+                  <Wallet className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <p className="font-medium">{advanceNoticeText}</p>
+                </div>
+
+                {/* Method Cards */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {availableMethods.map(m => {
+                    const selected = paymentMethod === m.id;
+                    const shortBadge =
+                      m.type && m.type.length > 14 ? 'Send Money' : m.type || 'Send Money';
+                    return (
+                      <label
+                        key={m.id}
+                        className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-all ${
+                          m.id === 'cod' ? 'sm:col-span-2' : ''
+                        } ${
+                          selected
+                            ? `${m.accentBg} ${m.accentBorder} ring-1 ring-inset ring-current/10`
+                            : 'bg-white border-slate-200 hover:border-slate-300'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="paymentMethod"
+                          value={m.id}
+                          checked={selected}
+                          onChange={() => {
+                            setPaymentMethod(m.id);
+                            setFormErrors(prev => {
+                              const next = { ...prev };
+                              delete next.paymentProof;
+                              return next;
+                            });
+                          }}
+                          className="mt-0.5 accent-[#f85606] shrink-0"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-xs text-slate-900 whitespace-nowrap">
+                              {m.label}
+                            </span>
+                            {m.id === 'cod' ? (
+                              <Truck className="w-4 h-4 text-[#059669] shrink-0" />
+                            ) : (
+                              <span
+                                className={`text-[10px] font-semibold px-1.5 py-0.5 rounded whitespace-nowrap shrink-0 ${m.badgeClass}`}
+                              >
+                                {shortBadge}
+                              </span>
+                            )}
+                          </div>
+                          {m.number ? (
+                            <p className="text-[11px] font-mono font-semibold text-slate-600 mt-1">
+                              {m.number}
+                            </p>
+                          ) : (
+                            <p className="text-[11px] text-slate-500 mt-0.5">
+                              Pay full amount in cash when your parcel arrives
+                            </p>
+                          )}
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+
+                {/* Selected Mobile Banking Details & Verification */}
+                {isMobileBanking && selectedMeta && (
+                  <div
+                    className={`p-4 rounded-xl border space-y-3.5 ${selectedMeta.accentBg} ${selectedMeta.accentBorder}`}
                   >
-                    <input
-                      type="radio"
-                      name="paymentMethod"
-                      value="cod"
-                      checked={paymentMethod === 'cod'}
-                      onChange={() => setPaymentMethod('cod')}
-                      className="mt-1 text-cyan-500 focus:ring-cyan-500"
-                    />
-                    <div className="flex-1">
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold text-xs sm:text-sm">Cash on Delivery (COD)</span>
-                        <Truck className="w-4 h-4 text-emerald-400" />
-                      </div>
-                      <p className="text-[11px] text-slate-400 mt-0.5">
-                        {settings.payment.codInstructions}
-                      </p>
-                      {settings.payment.codCharge > 0 && (
-                        <p className="text-[10px] text-amber-400 mt-1 font-mono">
-                          COD handling fee: {currency}{settings.payment.codCharge}
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                          {selectedMeta.label} {selectedMeta.type || 'Send Money'} Number
                         </p>
-                      )}
-                    </div>
-                  </label>
-                )}
-
-                {/* 2. bKash Manual Payment */}
-                {settings.payment.bkashEnabled && (
-                  <label
-                    className={`flex items-start gap-3 p-3.5 rounded-2xl border cursor-pointer transition-all ${
-                      paymentMethod === 'bkash'
-                        ? 'bg-pink-950/40 border-pink-500 text-white shadow-lg shadow-pink-950/20'
-                        : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
-                    }`}
-                  >
-                    <input
-                      type="radio"
-                      name="paymentMethod"
-                      value="bkash"
-                      checked={paymentMethod === 'bkash'}
-                      onChange={() => setPaymentMethod('bkash')}
-                      className="mt-1 text-pink-500 focus:ring-pink-500"
-                    />
-                    <div className="flex-1">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-xs sm:text-sm text-pink-300">bKash</span>
-                          <span className="text-[10px] bg-pink-900/60 text-pink-200 border border-pink-700/60 px-1.5 py-0.2 rounded font-mono">
-                            {settings.payment.bkashType || "Send Money"}
-                          </span>
-                        </div>
-                        <span className="text-[10px] font-mono text-pink-400 bg-pink-950 px-2 py-0.5 rounded border border-pink-800">
-                          {settings.payment.bkashNumber || '01761861680'}
-                        </span>
+                        <p className="text-xl font-black font-mono text-slate-900 tracking-wide mt-0.5">
+                          {selectedMeta.number}
+                        </p>
+                        <p className="text-[11px] text-slate-700 mt-0.5">
+                          Send only{' '}
+                          <strong className="text-[#f85606] tabular-nums">
+                            {currency}
+                            {advanceAmount.toLocaleString()}
+                          </strong>{' '}
+                          ({advancePolicyActive ? 'Delivery Charge' : 'Order Total'})
+                        </p>
                       </div>
-                      <p className="text-[11px] text-slate-400 mt-1">
-                        Send required bill amount to our bKash Personal Number and enter TrxID below.
-                      </p>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          copyToClipboard(selectedMeta.number || '', selectedMeta.id)
+                        }
+                        className="h-9 px-3 rounded-lg bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs font-bold flex items-center gap-1.5 shrink-0 cursor-pointer"
+                      >
+                        {copiedNumber === selectedMeta.id ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 text-[#059669]" />
+                            <span>Copied</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5" />
+                            <span>Copy</span>
+                          </>
+                        )}
+                      </button>
                     </div>
-                  </label>
-                )}
 
-                {/* 3. Nagad Manual Payment */}
-                {settings.payment.nagadEnabled && (
-                  <label
-                    className={`flex items-start gap-3 p-3.5 rounded-2xl border cursor-pointer transition-all ${
-                      paymentMethod === 'nagad'
-                        ? 'bg-orange-950/40 border-orange-500 text-white shadow-lg shadow-orange-950/20'
-                        : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
-                    }`}
-                  >
-                    <input
-                      type="radio"
-                      name="paymentMethod"
-                      value="nagad"
-                      checked={paymentMethod === 'nagad'}
-                      onChange={() => setPaymentMethod('nagad')}
-                      className="mt-1 text-orange-500 focus:ring-orange-500"
-                    />
-                    <div className="flex-1">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-xs sm:text-sm text-orange-300">Nagad</span>
-                          <span className="text-[10px] bg-orange-900/60 text-orange-200 border border-orange-700/60 px-1.5 py-0.2 rounded font-mono">
-                            {settings.payment.nagadType || "Send Money"}
-                          </span>
-                        </div>
-                        <span className={`text-[10px] font-mono px-2 py-0.5 rounded border ${
-                          settings.payment.nagadNumber === 'Not configured'
-                            ? 'text-slate-400 bg-slate-900 border-slate-800'
-                            : 'text-orange-400 bg-orange-950 border-orange-800'
-                        }`}>
-                          {settings.payment.nagadNumber}
-                        </span>
+                    {selectedMeta.instructions && (
+                      <div className="p-2.5 rounded-lg bg-white/80 border border-slate-200 text-[11px] text-slate-700 whitespace-pre-line leading-relaxed">
+                        {selectedMeta.instructions}
                       </div>
-                      <p className="text-[11px] text-slate-400 mt-1">
-                        {settings.payment.nagadNumber === 'Not configured'
-                          ? 'Nagad account is currently not configured by the store.'
-                          : 'Send Money to our Nagad account and provide Transaction ID.'}
-                      </p>
+                    )}
+
+                    {/* Exact Bengali Verification Rule Notice */}
+                    <div className="p-2.5 rounded-lg bg-white border border-slate-200 text-xs text-slate-800 font-medium leading-relaxed">
+                      {DEFAULT_PAYMENT_PROOF_NOTICE}
                     </div>
-                  </label>
-                )}
-              </div>
 
-              {/* Dynamic Instructions Box for bKash */}
-              {paymentMethod === 'bkash' && (
-                <div className="p-4 rounded-2xl bg-pink-950/30 border border-pink-500/40 space-y-3 animate-in fade-in">
-                  <div className="flex items-center justify-between">
+                    {/* Optional Sender Phone */}
                     <div>
-                      <p className="text-xs font-bold text-pink-300 uppercase tracking-wide">
-                        bKash Personal / Payment Number
-                      </p>
-                      <p className="text-lg font-extrabold font-mono text-white mt-0.5">
-                        {settings.payment.bkashNumber || '01761861680'}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => copyToClipboard(settings.payment.bkashNumber || '01761861680', 'bkash')}
-                      className="px-3 py-1.5 rounded-lg bg-pink-900/60 hover:bg-pink-800 text-pink-200 text-xs font-semibold border border-pink-700 flex items-center gap-1.5 transition-colors"
-                    >
-                      {copiedNumber === 'bkash' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                      <span>{copiedNumber === 'bkash' ? 'Copied!' : 'Copy Number'}</span>
-                    </button>
-                  </div>
-
-                  {/* Payment Instructions */}
-                  <div className="p-2.5 rounded-xl bg-slate-950/80 border border-slate-800 text-[11px] text-slate-300 whitespace-pre-line leading-relaxed">
-                    {settings.payment.bkashInstructions}
-                  </div>
-
-                  {/* Disclaimer notice */}
-                  <div className="flex items-center gap-1.5 text-[10px] text-slate-400">
-                    <Info className="w-3 h-3 text-pink-400 shrink-0" />
-                    <span>Secure Manual Send Money. Transaction ID will be verified by DX Security before dispatch.</span>
-                  </div>
-
-                  {/* bKash Checkout Fields */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                    <div>
-                      <label className="block text-xs font-semibold text-pink-200 mb-1">
-                        Your bKash Number <span className="text-red-400">*</span>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Your {selectedMeta.label} Number{' '}
+                        <span className="text-slate-400 font-normal">(Optional)</span>
                       </label>
                       <input
                         type="tel"
                         value={paymentPhoneNumber}
                         onChange={e => setPaymentPhoneNumber(e.target.value)}
                         placeholder="01xxxxxxxxx"
-                        className={`w-full px-3 py-2 rounded-xl bg-slate-950 border text-xs text-white placeholder-slate-500 font-mono focus:outline-none focus:ring-1 focus:ring-pink-500 ${
-                          formErrors.paymentPhoneNumber ? 'border-red-500' : 'border-slate-800'
-                        }`}
+                        className="w-full h-10 px-3 rounded-xl bg-white border border-slate-300 text-sm font-mono text-slate-900 placeholder-slate-400 focus:outline-none focus:border-[#f85606]"
                       />
-                      {formErrors.paymentPhoneNumber && (
-                        <p className="text-[10px] text-red-400 mt-0.5">{formErrors.paymentPhoneNumber}</p>
-                      )}
                     </div>
 
+                    {/* Option A: Transaction ID (Optional) */}
                     <div>
-                      <label className="block text-xs font-semibold text-pink-200 mb-1">
-                        Transaction ID (TrxID) <span className="text-red-400">*</span>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Transaction ID (TrxID){' '}
+                        <span className="text-slate-400 font-normal">
+                          (Optional if screenshot uploaded)
+                        </span>
                       </label>
                       <input
                         type="text"
                         value={transactionId}
-                        onChange={e => setTransactionId(e.target.value.toUpperCase())}
-                        placeholder="e.g. BK9X8291..."
-                        className={`w-full px-3 py-2 rounded-xl bg-slate-950 border text-xs text-white placeholder-slate-500 font-mono uppercase focus:outline-none focus:ring-1 focus:ring-pink-500 ${
-                          formErrors.transactionId ? 'border-red-500' : 'border-slate-800'
-                        }`}
+                        onChange={e => {
+                          setTransactionId(e.target.value.toUpperCase());
+                          if (formErrors.paymentProof) {
+                            setFormErrors(prev => {
+                              const next = { ...prev };
+                              delete next.paymentProof;
+                              return next;
+                            });
+                          }
+                        }}
+                        placeholder="e.g. 9X7A2K10..."
+                        className="w-full h-10 px-3 rounded-xl bg-white border border-slate-300 text-sm font-mono uppercase text-slate-900 placeholder-slate-400 focus:outline-none focus:border-[#f85606]"
                       />
-                      {formErrors.transactionId && (
-                        <p className="text-[10px] text-red-400 mt-0.5">{formErrors.transactionId}</p>
-                      )}
                     </div>
-                  </div>
-                </div>
-              )}
 
-              {/* Dynamic Instructions Box for Nagad */}
-              {paymentMethod === 'nagad' && (
-                <div className="p-4 rounded-2xl bg-orange-950/30 border border-orange-500/40 space-y-3 animate-in fade-in">
-                  {settings.payment.nagadNumber === 'Not configured' ? (
-                    <div className="p-3 bg-amber-950/40 border border-amber-800 rounded-xl text-xs text-amber-300 flex items-center gap-2">
-                      <AlertCircle className="w-4 h-4 shrink-0" />
-                      <span>The store has not configured a Nagad number yet. Please switch to bKash or Cash on Delivery.</span>
-                    </div>
-                  ) : (
-                    <>
+                    {/* Option B: Payment Screenshot Upload */}
+                    <div className="space-y-2">
                       <div className="flex items-center justify-between">
-                        <div>
-                          <p className="text-xs font-bold text-orange-300 uppercase tracking-wide">
-                            Nagad Personal / Payment Number
-                          </p>
-                          <p className="text-lg font-extrabold font-mono text-white mt-0.5">
-                            {settings.payment.nagadNumber}
-                          </p>
+                        <label className="block text-xs font-semibold text-slate-700">
+                          Payment Screenshot{' '}
+                          <span className="text-slate-400 font-normal">
+                            (JPG, PNG, WEBP — Optional if TrxID entered)
+                          </span>
+                        </label>
+                      </div>
+
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept="image/jpeg,image/jpg,image/png,image/webp"
+                        onChange={handleScreenshotChange}
+                        className="hidden"
+                      />
+
+                      {screenshotPreview ? (
+                        <div className="p-2.5 bg-white border border-slate-200 rounded-xl flex items-center gap-3">
+                          <img
+                            src={screenshotPreview}
+                            alt="Payment screenshot preview"
+                            className="w-16 h-16 object-cover rounded-lg border border-slate-200 shrink-0"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-semibold text-slate-800 truncate flex items-center gap-1">
+                              <ImageIcon className="w-3.5 h-3.5 text-[#059669] shrink-0" />
+                              <span className="truncate">{screenshotFile?.name}</span>
+                            </p>
+                            <p className="text-[11px] text-slate-500 mt-0.5">
+                              {screenshotFile
+                                ? `${(screenshotFile.size / 1024).toFixed(0)} KB`
+                                : ''}
+                            </p>
+                            <div className="flex items-center gap-2 mt-1.5">
+                              <button
+                                type="button"
+                                onClick={() => fileInputRef.current?.click()}
+                                className="text-[11px] font-semibold text-[#f85606] hover:underline cursor-pointer"
+                              >
+                                Replace
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handleRemoveScreenshot}
+                                className="text-[11px] font-semibold text-red-600 hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                Remove
+                              </button>
+                            </div>
+                          </div>
                         </div>
+                      ) : (
                         <button
                           type="button"
-                          onClick={() => copyToClipboard(settings.payment.nagadNumber, 'nagad')}
-                          className="px-3 py-1.5 rounded-lg bg-orange-900/60 hover:bg-orange-800 text-orange-200 text-xs font-semibold border border-orange-700 flex items-center gap-1.5 transition-colors"
+                          onClick={() => fileInputRef.current?.click()}
+                          className="w-full py-4 px-3 rounded-xl border-2 border-dashed border-slate-300 bg-white/80 hover:border-[#f85606] hover:bg-white transition-colors flex flex-col items-center justify-center gap-1 text-slate-600 cursor-pointer"
                         >
-                          {copiedNumber === 'nagad' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                          <span>{copiedNumber === 'nagad' ? 'Copied!' : 'Copy Number'}</span>
+                          <Upload className="w-5 h-5 text-[#f85606]" />
+                          <span className="text-xs font-semibold">
+                            Tap to Upload Payment Screenshot
+                          </span>
+                          <span className="text-[10px] text-slate-400">
+                            JPG, JPEG, PNG or WEBP (Max 5MB)
+                          </span>
                         </button>
+                      )}
+                    </div>
+
+                    {formErrors.paymentProof && (
+                      <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 font-medium flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                        <span>{formErrors.paymentProof}</span>
                       </div>
-
-                      <div className="p-2.5 rounded-xl bg-slate-950/80 border border-slate-800 text-[11px] text-slate-300 whitespace-pre-line leading-relaxed">
-                        {settings.payment.nagadInstructions}
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                        <div>
-                          <label className="block text-xs font-semibold text-orange-200 mb-1">
-                            Your Nagad Number <span className="text-red-400">*</span>
-                          </label>
-                          <input
-                            type="tel"
-                            value={paymentPhoneNumber}
-                            onChange={e => setPaymentPhoneNumber(e.target.value)}
-                            placeholder="01xxxxxxxxx"
-                            className={`w-full px-3 py-2 rounded-xl bg-slate-950 border text-xs text-white placeholder-slate-500 font-mono focus:outline-none focus:ring-1 focus:ring-orange-500 ${
-                              formErrors.paymentPhoneNumber ? 'border-red-500' : 'border-slate-800'
-                            }`}
-                          />
-                          {formErrors.paymentPhoneNumber && (
-                            <p className="text-[10px] text-red-400 mt-0.5">{formErrors.paymentPhoneNumber}</p>
-                          )}
-                        </div>
-
-                        <div>
-                          <label className="block text-xs font-semibold text-orange-200 mb-1">
-                            Transaction ID (TrxID) <span className="text-red-400">*</span>
-                          </label>
-                          <input
-                            type="text"
-                            value={transactionId}
-                            onChange={e => setTransactionId(e.target.value.toUpperCase())}
-                            placeholder="e.g. NG89X201..."
-                            className={`w-full px-3 py-2 rounded-xl bg-slate-950 border text-xs text-white placeholder-slate-500 font-mono uppercase focus:outline-none focus:ring-1 focus:ring-orange-500 ${
-                              formErrors.transactionId ? 'border-red-500' : 'border-slate-800'
-                            }`}
-                          />
-                          {formErrors.transactionId && (
-                            <p className="text-[10px] text-red-400 mt-0.5">{formErrors.transactionId}</p>
-                          )}
-                        </div>
-                      </div>
-                    </>
-                  )}
-                </div>
-              )}
-
-              {/* Order Calculation Summary */}
-              <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-2 text-xs">
-                <div className="flex justify-between text-slate-400">
-                  <span>Items Subtotal ({cart.length} items)</span>
-                  <span className="font-mono text-white font-semibold">
-                    {currency}{cartSubtotal.toLocaleString()}
-                  </span>
-                </div>
-
-                <div className="flex justify-between text-slate-400">
-                  <span>Delivery Charge ({district})</span>
-                  <span className="font-mono text-slate-200">
-                    {deliveryFee === 0 ? (
-                      <span className="text-emerald-400 font-semibold">FREE</span>
-                    ) : (
-                      `${currency}${deliveryFee}`
                     )}
-                  </span>
-                </div>
-
-                {codCharge > 0 && (
-                  <div className="flex justify-between text-slate-400">
-                    <span>COD Handling Fee</span>
-                    <span className="font-mono text-slate-200">{currency}{codCharge}</span>
                   </div>
                 )}
 
-                <div className="pt-2 border-t border-slate-800 flex justify-between items-baseline text-sm font-bold text-white">
-                  <span>Grand Total Payable</span>
-                  <span className="text-xl font-mono text-cyan-400">
-                    {currency}{grandTotal.toLocaleString()}
-                  </span>
+                {/* Clear Advance vs Remaining COD Price Breakdown */}
+                <div className="p-4 rounded-xl bg-[#fafafa] border border-slate-200 space-y-2 text-xs">
+                  <div className="flex justify-between text-slate-600">
+                    <span>Product Price ({cart.length} items)</span>
+                    <span className="font-semibold text-slate-900 tabular-nums">
+                      {currency}
+                      {cartSubtotal.toLocaleString()}
+                    </span>
+                  </div>
+
+                  <div className="flex justify-between text-slate-600">
+                    <span>Delivery Charge ({district})</span>
+                    <span className="font-semibold text-slate-900 tabular-nums">
+                      {deliveryFee === 0 ? (
+                        <span className="text-[#059669]">FREE</span>
+                      ) : (
+                        `${currency}${deliveryFee.toLocaleString()}`
+                      )}
+                    </span>
+                  </div>
+
+                  {codCharge > 0 && (
+                    <div className="flex justify-between text-slate-600">
+                      <span>COD Fee</span>
+                      <span className="font-semibold text-slate-900 tabular-nums">
+                        {currency}
+                        {codCharge.toLocaleString()}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="pt-2 border-t border-slate-200 flex justify-between font-bold text-slate-900">
+                    <span>Total Order Value</span>
+                    <span className="tabular-nums">
+                      {currency}
+                      {grandTotal.toLocaleString()}
+                    </span>
+                  </div>
+
+                  <div className="pt-2 border-t border-dashed border-slate-300 space-y-1.5">
+                    <div className="flex justify-between items-center text-xs font-bold text-[#f85606]">
+                      <span>Advance Payment (Now)</span>
+                      <span className="text-sm tabular-nums">
+                        {currency}
+                        {advanceAmount.toLocaleString()}
+                      </span>
+                    </div>
+                    <div className="flex justify-between items-center text-xs font-bold text-[#059669]">
+                      <span>Remaining Cash on Delivery</span>
+                      <span className="text-sm tabular-nums">
+                        {currency}
+                        {remainingCodAmount.toLocaleString()}
+                      </span>
+                    </div>
+                  </div>
                 </div>
+
+                {/* Submit Button */}
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="w-full h-12 rounded-xl bg-[#f85606] hover:bg-[#e04b00] disabled:opacity-60 text-white font-bold text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  {isSubmitting ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>
+                        {isUploadingScreenshot ? 'Uploading Screenshot...' : 'Placing Order...'}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Lock className="w-4 h-4" />
+                      <span>Confirm & Place Order</span>
+                    </>
+                  )}
+                </button>
               </div>
-
-              {/* Submit CTA */}
-              <button
-                type="submit"
-                disabled={isSubmitting}
-                className="w-full py-4 rounded-xl bg-gradient-to-r from-cyan-500 via-cyan-400 to-blue-500 hover:from-cyan-400 hover:to-blue-400 text-slate-950 font-bold text-sm tracking-wide shadow-xl shadow-cyan-500/25 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-              >
-                {isSubmitting ? (
-                  <span>Processing Order...</span>
-                ) : (
-                  <>
-                    <Lock className="w-4 h-4" />
-                    <span>Confirm & Place Order ({currency}{grandTotal.toLocaleString()})</span>
-                  </>
-                )}
-              </button>
-
-              <p className="text-[11px] text-slate-500 text-center">
-                By placing an order, you agree to {settings.store.name || 'DX Security'}'s Terms, Return & Delivery Policies.
-              </p>
             </div>
-
           </div>
         </form>
       </div>
